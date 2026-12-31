@@ -18,13 +18,13 @@ router = APIRouter()
 
 @router.get("/api/platform")
 def platform():
-    """当前运行平台，前端据此显示仅移动端可用的入口（如粘贴 Cookie 导入）"""
+    """当前运行平台，前端据此显示仅移动端可用的入口（如读取系统剪贴板）"""
     return {"platform": "android" if IS_ANDROID else "desktop"}
 
 
 @router.post("/api/import_cookies")
 async def import_cookies(request: Request):
-    """粘贴 Cookie 导入登录（Android 端兜底登录方式）"""
+    """导入 Cookie 登录（PC / Android 通用）：支持手动粘贴 Cookie 串或 cookies.json 内容"""
     try:
         data = await request.json()
     except Exception:

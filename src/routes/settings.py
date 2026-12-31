@@ -29,6 +29,7 @@ def get_settings():
         "current_dir": str(download_dir),
         "has_write_permission": can_write,
         "permission_error": error_msg if not can_write else None,
+        "is_android": IS_ANDROID,
     }
 
 

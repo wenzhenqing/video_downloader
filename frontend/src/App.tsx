@@ -456,13 +456,23 @@ export default function App() {
     }
     if (fetchMode === "single" || fetchingAll) return
 
-    // 同一链接上次中断过：保留已获取的作品，从断点继续
-    const resume =
+    // 同一链接上次中断过，或页面已有该链接的数据：保留已获取的作品，从当前进度继续往下获取
+    const pausedResume =
       fetchAllPaused && fetchAllResumeRef.current?.url === targetUrl
         ? fetchAllResumeRef.current
         : null
+    const pageResume =
+      !pausedResume && videos.length > 0 && currentUrl === targetUrl
+        ? {
+            url: targetUrl,
+            cursor: currentCursor,
+            seen: new Set(videos.map((v) => v.id)),
+            collected: videos,
+          }
+        : null
+    const resume = pausedResume || pageResume
 
-    // 新的一次「获取全部」：作废旧请求并清空上一个用户的作品
+    // 没有可继续的数据时才清空上一个用户的作品
     const token = ++fetchTokenRef.current
     fetchAllCancelRef.current = false
     setFetchAllPaused(false)
@@ -1012,7 +1022,6 @@ export default function App() {
         loading={loggingIn}
         checking={authChecking}
         canDismiss={loggedIn}
-        canImportCookie={isAndroid}
         onAutoLogin={handleAutoLogin}
         onCancel={handleCancelLogin}
         onDismiss={handleDismissLogin}

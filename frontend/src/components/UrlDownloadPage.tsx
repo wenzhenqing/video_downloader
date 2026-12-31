@@ -321,7 +321,7 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
           通过视频链接下载
         </h3>
         <p className="mt-2 mb-4 text-xs text-muted-foreground">
-          粘贴 M3U8（HLS）视频链接，自动下载全部分片，合并并转换为 MP4 视频保存到下载目录。
+          粘贴 M3U8（HLS）视频链接，自动下载全部分片，合并并转换为 MP4 视频保存到下载目录下的「链接下载」文件夹。
         </p>
 
         <div className="flex flex-col gap-2.5">

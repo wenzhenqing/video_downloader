@@ -149,8 +149,8 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
       cancelAllRef.current = true
       return
     }
-    // 上次中断过且未全部获取完：保留已加载数据，从断点继续
-    const resuming = allPaused && !allDone
+    // 上次中断过，或页面已有数据：保留已加载数据，从当前进度继续往下获取
+    const resuming = !allDone && (allPaused || users.length > 0)
     fetchingAllRef.current = true
     cancelAllRef.current = false
     setFetchingAll(true)
@@ -163,6 +163,8 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
       maxTimeRef.current = 0
       setAllProgress({ loaded: 0, total })
     } else {
+      // 确保已有用户都在去重集合里，避免继续获取时重复追加
+      users.forEach((u, i) => seenRef.current.add(u.sec_uid || `${u.nickname}#${i}`))
       setAllProgress({ loaded: seenRef.current.size, total: total || 0 })
     }
 
@@ -279,8 +281,8 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
                 title={
                   fetchingAll
                     ? "点击停止获取全部"
-                    : allPaused
-                      ? "从上次中断处继续获取，已获取的数据会保留"
+                    : allPaused || (users.length > 0 && !allDone)
+                      ? "从当前已加载的数据继续往下获取，不会清除已有数据"
                       : "自动翻页获取全部关注用户"
                 }
               />

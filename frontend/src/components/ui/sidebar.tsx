@@ -187,7 +187,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) max-w-[85vw] bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          className="liquid-glass w-(--sidebar-width) max-w-[85vw] p-0 text-sidebar-foreground [&>button]:hidden data-[side=left]:border-r-0"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -264,7 +264,7 @@ function SidebarTrigger({
       data-slot="sidebar-trigger"
       variant="ghost"
       size="icon-sm"
-      className={cn(className)}
+      className={cn("transition-transform duration-150 active:scale-90", className)}
       onClick={(event) => {
         onClick?.(event)
         toggleSidebar()

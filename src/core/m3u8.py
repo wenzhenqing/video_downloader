@@ -26,6 +26,9 @@ from config import (
 )
 from tools.storage import get_download_dir, load_history, save_history
 
+# 链接下载（M3U8）保存的独立子目录名（位于下载目录下）
+URL_DOWNLOAD_SUBDIR = "链接下载"
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_USER_AGENT = (
@@ -820,7 +823,8 @@ def _run_task(task_id, url, filename, referer, cookie):
             if not output_file.exists() or output_file.stat().st_size == 0:
                 raise M3u8Error("ffmpeg 未生成有效的 MP4 文件")
 
-            final_dir = get_download_dir()
+            # 链接下载的视频统一放到下载目录下的独立文件夹中，与抖音作品分开
+            final_dir = get_download_dir() / URL_DOWNLOAD_SUBDIR
             final_dir.mkdir(parents=True, exist_ok=True)
             base_name = display_title
             final_path = _unique_path(final_dir, base_name)

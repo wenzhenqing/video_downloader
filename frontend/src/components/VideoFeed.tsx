@@ -170,8 +170,8 @@ export function VideoFeed({
       cancelAllRef.current = true
       return
     }
-    // 上次中断过且未全部获取完：保留已加载数据，从断点继续
-    const resuming = allPaused && !allDone
+    // 上次中断过，或页面已有数据：保留已加载数据，从当前进度继续往下获取
+    const resuming = !allDone && (allPaused || videos.length > 0)
     fetchingAllRef.current = true
     cancelAllRef.current = false
     setFetchingAll(true)
@@ -194,6 +194,8 @@ export function VideoFeed({
     let failed = false
     const seen = allSeenRef.current
     if (resuming) {
+      // 确保已有数据都在去重集合里，避免继续获取时重复追加
+      videos.forEach((v) => seen.add(v.id))
       setAllProgress({ loaded: seen.size, total: total || 0 })
     }
 
@@ -285,8 +287,8 @@ export function VideoFeed({
                 title={
                   fetchingAll
                     ? "点击停止获取全部"
-                    : allPaused
-                      ? "从上次中断处继续获取，已获取的数据会保留"
+                    : allPaused || (videos.length > 0 && !allDone)
+                      ? "从当前已加载的数据继续往下获取，不会清除已有数据"
                       : "自动翻页获取全部视频"
                 }
               />

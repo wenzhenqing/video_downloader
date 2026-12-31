@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -44,6 +45,10 @@ class MainActivity : Activity() {
         private const val TAG = "DouyinDownloader"
         private const val REQ_LOGIN = 1001
         private const val REQ_STORAGE = 1002
+        private const val REQ_FILE_CHOOSER = 1003
+        // 抖音 App 包名与深链 scheme
+        private const val DOUYIN_PACKAGE = "com.ss.android.ugc.aweme"
+        private const val DOUYIN_SCHEME = "snssdk1128"
         private const val BACKEND_TIMEOUT_MS = 60_000L
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -54,6 +59,7 @@ class MainActivity : Activity() {
     private var loadingSpinner: StartupSpinnerView? = null
     private var host: AndroidHost? = null
     private var pythonModule: PyObject? = null
+    private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
     private var port: Int = 5001
     private var storageRequested = false
     @Volatile
@@ -197,6 +203,35 @@ class MainActivity : Activity() {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
         web.webChromeClient = object : WebChromeClient() {
+            // 支持页面里的 <input type="file">（登录页「导入 JSON」选择 cookies.json）
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                pendingFileChooser?.onReceiveValue(null)
+                pendingFileChooser = filePathCallback
+                if (filePathCallback == null) return false
+                // 统一用系统文件选择器并放开类型，避免部分机型把 cookies.json 过滤掉
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+                return try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_FILE_CHOOSER)
+                    true
+                } catch (t: Throwable) {
+                    pendingFileChooser = null
+                    filePathCallback.onReceiveValue(null)
+                    Toast.makeText(this@MainActivity, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+                    false
+                }
+            }
+
             // 前端 target="_blank" / window.open 打开外链时，转交系统浏览器
             override fun onCreateWindow(
                 view: WebView?,
@@ -234,11 +269,91 @@ class MainActivity : Activity() {
     }
 
     private fun openExternal(uri: Uri) {
+        // 抖音相关链接：已安装抖音 App 时优先直接跳转 App，失败再回退系统浏览器
+        if (isDouyinUri(uri) && openWithDouyinApp(uri)) return
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (t: Throwable) {
             Toast.makeText(this, "无法打开链接：$uri", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** 判断是否抖音 App 可处理的链接：douyin.com / iesdouyin.com 网页或 snssdk1128:// 深链 */
+    private fun isDouyinUri(uri: Uri): Boolean {
+        if (uri.scheme?.lowercase() == DOUYIN_SCHEME) return true
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "douyin.com" ||
+            host.endsWith(".douyin.com") ||
+            host == "iesdouyin.com" ||
+            host.endsWith(".iesdouyin.com")
+    }
+
+    private fun isDouyinInstalled(): Boolean {
+        return try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(DOUYIN_PACKAGE, 0)
+            true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * 把抖音网页链接转换为 App 深链：
+     * - /video/{id}、/note/{id}（含 /share/ 前缀）→ snssdk1128://aweme/detail/{id}
+     * - /user/{sec_uid}（含 /share/ 前缀）→ snssdk1128://user/profile/{sec_uid}
+     * 短链（v.douyin.com）或其他页面无法解析出深链时返回 null，由调用方回退。
+     */
+    private fun buildDouyinDeeplink(uri: Uri): String? {
+        if (uri.scheme?.lowercase() == DOUYIN_SCHEME) return uri.toString()
+        // discover?modal_id=xxx 等带作品 id 的页面
+        val modalId = uri.getQueryParameter("modal_id")
+        if (!modalId.isNullOrBlank() && modalId.all { it.isDigit() }) {
+            return "$DOUYIN_SCHEME://aweme/detail/$modalId?refer=web"
+        }
+        val segments = uri.pathSegments.filter { it.isNotBlank() }
+        var i = 0
+        while (i < segments.size) {
+            when (segments[i].lowercase()) {
+                "video", "note" -> {
+                    val id = segments.getOrNull(i + 1)
+                    if (!id.isNullOrBlank() && id.all { it.isDigit() }) {
+                        return "$DOUYIN_SCHEME://aweme/detail/$id?refer=web"
+                    }
+                }
+                "user" -> {
+                    val secUid = segments.getOrNull(i + 1)
+                    if (!secUid.isNullOrBlank()) {
+                        return "$DOUYIN_SCHEME://user/profile/$secUid?refer=web"
+                    }
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    /** 优先用抖音 App 打开链接（先试深链，再试让抖音 App 接管原网页链接）；成功返回 true */
+    private fun openWithDouyinApp(uri: Uri): Boolean {
+        if (!isDouyinInstalled()) return false
+        val intents = ArrayList<Intent>(2)
+        buildDouyinDeeplink(uri)?.let { link ->
+            intents.add(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(DOUYIN_PACKAGE))
+        }
+        // 短链/直播等无法拼深链时，交给抖音 App 自己处理该 https 链接
+        intents.add(Intent(Intent.ACTION_VIEW, uri).setPackage(DOUYIN_PACKAGE))
+        for (intent in intents) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return true
+            } catch (t: Throwable) {
+                // 当前方案失败则尝试下一个，最终由调用方回退系统浏览器
+            }
+        }
+        return false
     }
 
     @Deprecated("Deprecated in Java")
@@ -276,6 +391,20 @@ class MainActivity : Activity() {
             REQ_STORAGE -> {
                 if (hasStorageAccess()) {
                     switchToPublicDownloadDir()
+                }
+            }
+            REQ_FILE_CHOOSER -> {
+                val callback = pendingFileChooser
+                pendingFileChooser = null
+                if (callback != null) {
+                    val result = if (resultCode == RESULT_OK) {
+                        WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: data?.data?.let { arrayOf(it) }
+                    } else {
+                        null
+                    }
+                    callback.onReceiveValue(result)
                 }
             }
         }
@@ -418,6 +547,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingFileChooser?.onReceiveValue(null)
+        pendingFileChooser = null
         try {
             pythonModule?.callAttr("stop")
         } catch (t: Throwable) {

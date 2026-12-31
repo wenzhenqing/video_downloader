@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { Clipboard, ClipboardPaste, Loader2, Music2, QrCode, X } from "lucide-react"
+import { useEffect, useRef, useState, type ChangeEvent } from "react"
+import { Clipboard, ClipboardPaste, FileJson, Loader2, Music2, QrCode, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -20,7 +20,6 @@ interface LoginModalProps {
   loading: boolean
   checking?: boolean
   canDismiss?: boolean
-  canImportCookie?: boolean
   onAutoLogin: () => void
   onCancel: () => void
   onDismiss?: () => void
@@ -33,7 +32,6 @@ export function LoginModal({
   loading,
   checking,
   canDismiss,
-  canImportCookie,
   onAutoLogin,
   onCancel,
   onDismiss,
@@ -45,6 +43,7 @@ export function LoginModal({
   const [importing, setImporting] = useState(false)
   const [clipboardLoading, setClipboardLoading] = useState(false)
   const [importError, setImportError] = useState("")
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setMode("scan")
@@ -74,11 +73,11 @@ export function LoginModal({
     }
   }
 
-  async function handleImport() {
+  async function doImport(rawText?: string) {
     if (!onImportCookie || importing) return
-    const text = cookieText.trim()
+    const text = (rawText ?? cookieText).trim()
     if (!text) {
-      setImportError("请先粘贴 Cookie")
+      setImportError("请先粘贴 Cookie 或选择 cookies.json 文件")
       return
     }
     setImporting(true)
@@ -93,6 +92,34 @@ export function LoginModal({
       setImportError("导入请求失败，请重试")
     } finally {
       setImporting(false)
+    }
+  }
+
+  function handleImport() {
+    void doImport()
+  }
+
+  // 选择 JSON 文件后自动读取并导入登录
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    // 清空 value，允许重复选择同一个文件
+    e.target.value = ""
+    if (!file) return
+    if (file.size > 2 * 1024 * 1024) {
+      setImportError("文件过大，请选择导出的 cookies.json 文件")
+      return
+    }
+    setImportError("")
+    try {
+      const text = await file.text()
+      setCookieText(text)
+      if (!text.trim()) {
+        setImportError("文件内容为空，请选择有效的 cookies.json 文件")
+        return
+      }
+      await doImport(text)
+    } catch {
+      setImportError("读取文件失败，请重试")
     }
   }
 
@@ -120,9 +147,9 @@ export function LoginModal({
         {mode === "import" ? (
           <>
             <p className="mb-3 rounded-lg bg-accent/50 p-3 text-left text-[12px] leading-relaxed text-muted-foreground">
-              在电脑浏览器登录 douyin.com 后，打开开发者工具 Network，任选一个
-              www.douyin.com 请求，复制请求头里的整行 Cookie 粘贴到下方（至少需包含
-              sessionid）。
+              支持两种方式：在下面的输入框手动粘贴 Cookie（浏览器开发者工具 Network 中任一
+              www.douyin.com 请求的整行 Cookie，或「设置」里导出的 Cookie 串）；或直接导入
+              cookies.json 文件。内容至少需包含 sessionid。
             </p>
             <textarea
               value={cookieText}
@@ -131,42 +158,68 @@ export function LoginModal({
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
-              placeholder="sessionid=...; ttwid=...; ..."
+              placeholder="sessionid=...; ttwid=...; ... 或 JSON 文件内容"
               className="mb-2 w-full resize-none rounded-lg border border-border bg-background p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/40"
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.txt,application/json,text/plain,*/*"
+              className="hidden"
+              onChange={handleFileChange}
             />
             {importError && (
               <p className="mb-2 text-[12px] leading-relaxed text-destructive">{importError}</p>
             )}
-            <div className="flex gap-2">
-              {onReadClipboard && (
+            {(onReadClipboard || onImportCookie) && (
+              <div className="mb-2 flex gap-2">
+                {onReadClipboard && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleReadClipboard}
+                    disabled={importing || clipboardLoading}
+                    className="h-11 flex-1 gap-2 rounded-lg text-sm"
+                  >
+                    {clipboardLoading ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Clipboard className="size-4" />
+                    )}
+                    读取剪贴板
+                  </Button>
+                )}
                 <Button
+                  type="button"
                   variant="outline"
-                  onClick={handleReadClipboard}
+                  onClick={() => fileInputRef.current?.click()}
                   disabled={importing || clipboardLoading}
                   className="h-11 flex-1 gap-2 rounded-lg text-sm"
                 >
-                  {clipboardLoading ? (
+                  {importing ? (
                     <Loader2 className="size-4 animate-spin" />
                   ) : (
-                    <Clipboard className="size-4" />
+                    <FileJson className="size-4" />
                   )}
-                  读取剪贴板
+                  导入 JSON
                 </Button>
-              )}
-              <Button
-                onClick={handleImport}
-                disabled={!cookieText.trim() || importing}
-                className="h-11 flex-1 gap-2 rounded-lg text-sm"
-              >
-                {importing ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <ClipboardPaste className="size-4" />
-                )}
-                导入登录
-              </Button>
-            </div>
+              </div>
+            )}
             <Button
+              type="button"
+              onClick={handleImport}
+              disabled={!cookieText.trim() || importing}
+              className="h-11 w-full gap-2 rounded-lg text-sm"
+            >
+              {importing ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ClipboardPaste className="size-4" />
+              )}
+              导入登录
+            </Button>
+            <Button
+              type="button"
               variant="ghost"
               onClick={() => {
                 setMode("scan")
@@ -200,14 +253,16 @@ export function LoginModal({
               </Button>
             )}
 
-            {!loading && !checking && canImportCookie && onImportCookie && (
+            {!checking && onImportCookie && (
               <Button
+                type="button"
                 variant="outline"
                 onClick={() => setMode("import")}
+                disabled={loading}
                 className="mt-2.5 h-11 w-full gap-2 rounded-lg text-sm"
               >
                 <ClipboardPaste className="size-4" />
-                粘贴 Cookie 导入
+                导入 Cookie 登录
               </Button>
             )}
 

@@ -48,6 +48,7 @@ export interface Settings {
   current_dir: string
   has_write_permission: boolean
   permission_error: string | null
+  is_android?: boolean
 }
 
 export type FetchMode = "user" | "single"

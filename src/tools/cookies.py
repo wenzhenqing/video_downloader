@@ -18,7 +18,8 @@ def parse_cookie_string(cookie_text):
     兼容：
     - 标准请求头 Cookie 串：`a=1; b=2`
     - 带 `Cookie:` 前缀 / 多行粘贴
-    - JSON 数组：`[{"name": "a", "value": "1"}, ...]`
+    - JSON 数组：`[{"name": "a", "value": "1"}, ...]`（本应用导出的 cookies.json、浏览器扩展导出）
+    - JSON 对象：`{"cookies": [...]}`、`{"cookie": "a=1; b=2"}` 或单个 `{"name": "a", "value": "1"}`
     """
     if not cookie_text or not isinstance(cookie_text, str):
         return []
@@ -26,23 +27,40 @@ def parse_cookie_string(cookie_text):
     if not text:
         return []
 
-    # 先尝试 JSON 数组（浏览器扩展或导出文件格式）
-    if text.startswith("["):
+    # 先尝试 JSON（数组或对象；兼容本应用导出的 cookies.json 与常见浏览器扩展格式）
+    if text[0] in "[{":
         try:
-            items = json.loads(text)
-            if isinstance(items, list):
-                parsed = {}
-                for item in items:
-                    if not isinstance(item, dict):
-                        continue
-                    name = str(item.get("name", "")).strip()
-                    value = str(item.get("value", ""))
-                    if name and _COOKIE_NAME_RE.match(name):
-                        parsed[name] = value
-                if parsed:
-                    return [{"name": k, "value": v} for k, v in parsed.items()]
+            data = json.loads(text)
         except Exception:
-            pass
+            data = None
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            if isinstance(data.get("cookies"), list):
+                items = data["cookies"]
+            elif isinstance(data.get("cookie"), str) and data["cookie"].strip():
+                # {"cookie": "a=1; b=2"} 形式：递归解析其中的 Cookie 串（含 JSON 数组）
+                inner = data["cookie"].strip()
+                if not inner.startswith("{"):
+                    return parse_cookie_string(inner)
+                items = []
+            elif "name" in data and "value" in data:
+                items = [data]
+            else:
+                items = []
+        else:
+            items = []
+        if items:
+            parsed = {}
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name", "")).strip()
+                value = str(item.get("value", ""))
+                if name and _COOKIE_NAME_RE.match(name):
+                    parsed[name] = value
+            if parsed:
+                return [{"name": k, "value": v} for k, v in parsed.items()]
 
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if lines and lines[0].lower().startswith("cookie:"):

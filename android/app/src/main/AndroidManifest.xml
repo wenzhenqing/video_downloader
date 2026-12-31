@@ -8,6 +8,11 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- Android 11+ 包可见性：允许检测是否安装抖音、并唤起抖音 App 打开作品/主页链接 -->
+    <queries>
+        <package android:name="com.ss.android.ugc.aweme" />
+    </queries>
+
     <application
         android:name="com.chaquo.python.android.PyApplication"
         android:allowBackup="false"

@@ -144,22 +144,22 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
     >
       <DialogContent
         style={{ width: dialogWidth, height: dialogHeight }}
-        className="flex max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-black p-0 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 sm:max-w-none [&_[data-slot=dialog-close]]:top-2.5 [&_[data-slot=dialog-close]]:right-2.5 [&_[data-slot=dialog-close]]:z-10 [&_[data-slot=dialog-close]]:bg-black/50 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:backdrop-blur-sm [&_[data-slot=dialog-close]]:hover:bg-white/20 [&_[data-slot=dialog-close]]:hover:text-white">
+        className="flex max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-black p-0 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 sm:max-w-none [&_[data-slot=dialog-close]]:top-2 [&_[data-slot=dialog-close]]:right-2 [&_[data-slot=dialog-close]]:z-10 [&_[data-slot=dialog-close]]:size-11 [&_[data-slot=dialog-close]]:rounded-full [&_[data-slot=dialog-close]]:bg-black/50 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:backdrop-blur-sm [&_[data-slot=dialog-close]]:hover:bg-white/20 [&_[data-slot=dialog-close]]:hover:text-white [&_[data-slot=dialog-close]_svg]:size-6 sm:[&_[data-slot=dialog-close]]:size-8 sm:[&_[data-slot=dialog-close]_svg]:size-4">
         {video && (
           <>
-            <div className="flex shrink-0 flex-col items-center gap-0.5 px-10 py-2 text-center text-xs">
+            <div className="flex shrink-0 flex-col items-center gap-0.5 px-14 py-2 text-center text-[13px] sm:px-10 sm:text-xs">
               {displayHomepage ? (
                 <a
                   href={displayHomepage}
                   target="_blank"
                   rel="noreferrer"
-                  className="max-w-full truncate font-medium text-white transition-colors hover:text-primary"
+                  className="max-w-full truncate text-base font-medium text-white transition-colors hover:text-primary sm:text-xs"
                   title="打开抖音主页"
                 >
                   {displayNickname || "未知用户"}
                 </a>
               ) : (
-                <span className="max-w-full truncate font-medium text-white">
+                <span className="max-w-full truncate text-base font-medium text-white sm:text-xs">
                   {displayNickname || "未知用户"}
                 </span>
               )}

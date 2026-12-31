@@ -46,6 +46,7 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [currentDir, setCurrentDir] = useState("-")
   const [hasPermission, setHasPermission] = useState(true)
+  const [isAndroid, setIsAndroid] = useState(false)
   const [permissionError, setPermissionError] = useState<string | null>(null)
   const [clearingCache, setClearingCache] = useState(false)
   const [changingDir, setChangingDir] = useState(false)
@@ -61,6 +62,7 @@ export function SettingsPage({
     api.getSettings().then((data) => {
       setCurrentDir(data.current_dir || "-")
       setHasPermission(data.has_write_permission)
+      setIsAndroid(Boolean(data.is_android))
       setPermissionError(data.permission_error || null)
     })
   }
@@ -308,15 +310,21 @@ export function SettingsPage({
           当前目录：<strong className="break-all text-foreground">{currentDir}</strong>
         </p>
 
-        <Button
-          variant="outline"
-          onClick={handleChangeDir}
-          disabled={changingDir}
-          className="max-sm:h-10"
-        >
-          {changingDir ? <Loader2 className="size-4 animate-spin" /> : <FolderOpen className="size-4" />}
-          切换目录
-        </Button>
+        {isAndroid ? (
+          <p className="text-xs font-bold text-yellow-500 dark:text-yellow-400">
+            安卓端下载目录固定为系统「下载/DouyinDownloader」，暂不支持切换。
+          </p>
+        ) : (
+          <Button
+            variant="outline"
+            onClick={handleChangeDir}
+            disabled={changingDir}
+            className="max-sm:h-10"
+          >
+            {changingDir ? <Loader2 className="size-4 animate-spin" /> : <FolderOpen className="size-4" />}
+            切换目录
+          </Button>
+        )}
 
         {!hasPermission && (
           <div className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
