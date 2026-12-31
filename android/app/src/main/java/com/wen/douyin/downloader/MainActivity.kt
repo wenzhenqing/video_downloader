@@ -24,7 +24,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.chaquo.python.PyObject
@@ -52,7 +51,7 @@ class MainActivity : Activity() {
 
     private var webView: WebView? = null
     private var loadingText: TextView? = null
-    private var loadingProgress: ProgressBar? = null
+    private var loadingSpinner: StartupSpinnerView? = null
     private var host: AndroidHost? = null
     private var pythonModule: PyObject? = null
     private var port: Int = 5001
@@ -144,8 +143,12 @@ class MainActivity : Activity() {
                     web.loadUrl("http://127.0.0.1:$port/")
                     loading.visibility = View.GONE
                 } else {
-                    loadingProgress?.visibility = View.GONE
-                    loadingText?.text = "本地服务启动失败，请重新打开应用。\n日志：${File(dataDir(), "downloader.log").absolutePath}"
+                    loadingSpinner?.visibility = View.GONE
+                    // 启动阶段不显示文案，仅失败时展示错误信息
+                    loadingText?.apply {
+                        text = "本地服务启动失败，请重新打开应用。\n日志：${File(dataDir(), "downloader.log").absolutePath}"
+                        visibility = View.VISIBLE
+                    }
                 }
             }
         }, "backend-wait").start()
@@ -157,17 +160,25 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0B1220"))
         }
-        val progress = ProgressBar(this)
-        box.addView(progress)
+        // 与 PC 端启动页一致的 12 叶片旋转图标，加载时不显示任何文案
+        val spinner = StartupSpinnerView(this)
+        box.addView(
+            spinner,
+            LinearLayout.LayoutParams(
+                TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 28f, resources.displayMetrics).toInt(),
+                TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 28f, resources.displayMetrics).toInt(),
+            ),
+        )
         val text = TextView(this).apply {
             this.text = "正在启动本地服务…"
             setTextColor(Color.parseColor("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
             setPadding(48, 32, 48, 0)
+            visibility = View.GONE
         }
         box.addView(text)
-        loadingProgress = progress
+        loadingSpinner = spinner
         loadingText = text
         return box
     }

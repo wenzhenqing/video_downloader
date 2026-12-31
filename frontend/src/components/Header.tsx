@@ -18,9 +18,9 @@ export function Header({
   slotRef,
 }: HeaderProps) {
   return (
-    <header className="liquid-glass sticky top-0 z-40 flex min-h-11 flex-wrap items-center gap-x-1 md:h-11 md:flex-nowrap md:gap-2 md:px-4">
+    <header className="liquid-glass sticky top-0 z-40 flex min-h-13 flex-wrap items-center gap-x-1 md:h-11 md:min-h-11 md:flex-nowrap md:gap-2 md:px-4">
       {/* 移动端：打开侧边导航抽屉 */}
-      <div className="flex h-11 shrink-0 items-center pl-1.5 md:hidden">
+      <div className="flex h-13 shrink-0 items-center pl-1.5 md:hidden">
         <SidebarTrigger
           className="size-9 text-muted-foreground"
           aria-label="打开导航菜单"
@@ -31,10 +31,10 @@ export function Header({
       {/* 各页面注入的标题 / 操作区：移动端落到第二行，横向可滑动 */}
       <div
         ref={slotRef}
-        className="no-scrollbar order-last flex h-10 w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto px-3 empty:hidden md:order-none md:h-auto md:w-auto md:flex-1 md:shrink md:overflow-hidden md:px-0"
+        className="no-scrollbar order-last flex h-12 w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto px-3 empty:hidden md:order-none md:h-auto md:w-auto md:flex-1 md:shrink md:overflow-hidden md:px-0"
       />
 
-      <div className="ml-auto flex h-11 shrink-0 items-center gap-1 pr-2 sm:gap-1.5 sm:pr-3 md:pr-0">
+      <div className="ml-auto flex h-13 shrink-0 items-center gap-1 pr-2 sm:gap-1.5 sm:pr-3 md:h-11 md:pr-0">
         <Button
           variant="ghost"
           size="sm"
