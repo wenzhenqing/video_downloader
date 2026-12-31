@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from "react"
+import { motion } from "motion/react"
+import { Download, ExternalLink, Play, UserRound } from "lucide-react"
+
+import { Checkbox } from "@/components/ui/checkbox"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
+
+import type { Video } from "@/lib/types"
+import { cn } from "@/lib/utils"
+
+interface VideoCardProps {
+  video: Video
+  selected: boolean
+  onToggle: () => void
+  onPreview: () => void
+  onDownload: () => void
+  onAuthorClick: () => void
+  hideAuthor?: boolean
+}
+
+export function VideoCard({ video, selected, onToggle, onPreview, onDownload, onAuthorClick, hideAuthor = false }: VideoCardProps) {
+  const titleRef = useRef<HTMLDivElement>(null)
+  const [titleTruncated, setTitleTruncated] = useState(false)
+
+  useEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    const check = () => setTitleTruncated(el.scrollHeight > el.clientHeight + 1)
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [video.title])
+
+  const selectable = !video.downloaded
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      whileHover={{ y: -2 }}
+      transition={{ duration: 0.18 }}
+      onClick={() => {
+        if (video.downloaded) onPreview()
+        else onToggle()
+      }}
+      className={cn(
+        "group relative cursor-pointer overflow-hidden rounded-lg border-2 bg-card transition-colors hover:bg-card/70",
+        selected && selectable
+          ? "border-success shadow-[0_0_15px_rgba(37,211,102,0.35)]"
+          : "border-transparent"
+      )}
+    >
+      <div className="relative w-full overflow-hidden bg-neutral-900 pt-[133%]">
+        {video.thumbnail ? (
+          <img
+            src={video.thumbnail}
+            alt={video.title}
+            loading="lazy"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : (
+          <div className="absolute inset-0" />
+        )}
+        {video.duration && (
+          <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-px text-[10px] text-white">
+            {video.duration}
+          </span>
+        )}
+        <div className="absolute top-1 left-1 z-10 flex items-center gap-1">
+          {!video.downloaded && (
+            <Checkbox
+              checked={selected}
+              onClick={(e) => e.stopPropagation()}
+              onCheckedChange={() => onToggle()}
+              className="size-[18px] shrink-0 rounded-[5px] border-2 border-white/40 bg-success/15 backdrop-blur"
+            />
+          )}
+          {video.download_time && (
+            <span className="liquid-glass-badge whitespace-nowrap rounded px-1 py-px text-[10px] text-white">
+              {video.download_time}
+            </span>
+          )}
+        </div>
+        {video.is_top && (
+          <Badge
+            variant="warning"
+            className="absolute top-1 right-1 z-10 bg-warning text-[10px] text-white"
+          >
+            置顶
+          </Badge>
+        )}
+        {video.downloaded && (
+          <Badge
+            variant="success"
+            className={cn(
+              "absolute right-1 z-10 bg-success text-[10px] text-white",
+              video.is_top ? "top-7" : "top-1"
+            )}
+          >
+            已下载
+          </Badge>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={(e) => {
+            e.stopPropagation()
+            onPreview()
+          }}
+          className="absolute top-1/2 left-1/2 z-10 size-12 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground"
+        >
+          <Play className="size-6 pl-0.5" />
+        </Button>
+      </div>
+      <div className="px-1.5 py-1">
+        <HoverCard>
+          <HoverCardTrigger
+            delay={100}
+            closeDelay={100}
+            render={<div />}
+            className="block w-full cursor-pointer text-left"
+          >
+            <div
+              ref={titleRef}
+              className="line-clamp-2 h-8 text-[11px] leading-4 text-foreground"
+            >
+              {video.title}
+            </div>
+          </HoverCardTrigger>
+          {titleTruncated && (
+            <HoverCardContent side="top" align="start">
+              {video.title}
+            </HoverCardContent>
+          )}
+        </HoverCard>
+        {video.author_nickname && !hideAuthor && (
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onAuthorClick()
+              }}
+              title={`获取 ${video.author_nickname} 的作品`}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:text-primary"
+            >
+              <UserRound className="size-4 shrink-0" />
+              <span className="truncate">{video.author_nickname}</span>
+            </button>
+            {video.author_homepage && (
+              <a
+                href={video.author_homepage}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                title="跳转用户主页"
+                aria-label="跳转用户主页"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/70 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+              >
+                <ExternalLink className="size-4" />
+              </a>
+            )}
+          </div>
+        )}
+        <div className="mt-1.5 flex gap-1.5">
+          {video.url && (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-8 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-primary"
+            >
+              <a
+                href={video.url}
+                target="_blank"
+                rel="noreferrer"
+                title="查看原视频"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <ExternalLink className="size-3.5 shrink-0" />
+                <span className="truncate">原视频</span>
+              </a>
+            </Button>
+          )}
+          <Button
+            variant="success"
+            size="sm"
+            title="下载该视频"
+            disabled={video.downloaded}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (!video.downloaded) onDownload()
+            }}
+            className="h-8 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs"
+          >
+            <Download className="size-3.5 shrink-0" />
+            <span className="truncate">{video.downloaded ? "已下载" : "下载"}</span>
+          </Button>
+        </div>
+      </div>
+    </motion.div>
+  )
+}

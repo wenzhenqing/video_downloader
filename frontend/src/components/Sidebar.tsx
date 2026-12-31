@@ -1,0 +1,153 @@
+import {
+  ArrowDownToLine,
+  Download,
+  ExternalLink,
+  Heart,
+  History,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  Star,
+  UserRound,
+} from "lucide-react"
+
+import {
+  Sidebar as SidebarRoot,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebar,
+} from "@/components/ui/sidebar"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
+
+export type MenuKey =
+  | "fetch"
+  | "favorites"
+  | "downloads"
+  | "history"
+  | "settings"
+  | "likes"
+  | "following"
+
+interface SidebarProps {
+  active: MenuKey
+  onSelect: (key: MenuKey) => void
+  user: {
+    nickname: string
+    avatar: string
+    homepage: string
+    unique_id?: string
+  } | null
+}
+
+const menuItems: { key: MenuKey; label: string; icon: React.ReactNode }[] = [
+  { key: "fetch", label: "获取作品", icon: <Download className="size-4" /> },
+  { key: "likes", label: "喜欢", icon: <Heart className="size-4" /> },
+  { key: "following", label: "关注", icon: <UserRound className="size-4" /> },
+  { key: "favorites", label: "收藏", icon: <Star className="size-4" /> },
+  { key: "downloads", label: "下载", icon: <ArrowDownToLine className="size-4" /> },
+  { key: "history", label: "获取记录", icon: <History className="size-4" /> },
+  { key: "settings", label: "设置", icon: <Settings className="size-4" /> },
+]
+
+export function Sidebar({ active, onSelect, user }: SidebarProps) {
+  const { state, toggleSidebar } = useSidebar()
+  const collapsed = state === "collapsed"
+
+  return (
+    <TooltipProvider delay={200}>
+      <SidebarRoot collapsible="icon">
+        {/* 用户信息 */}
+        <SidebarHeader className="border-b border-sidebar-border p-2">
+          {user ? (
+            <a
+              href={user.homepage || "#"}
+              target="_blank"
+              rel="noreferrer"
+              title="打开抖音主页"
+              className="group flex min-w-0 items-center gap-2.5 rounded-lg p-1.5 transition-colors hover:bg-sidebar-accent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
+            >
+              <img
+                src={user.avatar}
+                alt={user.nickname}
+                className="size-8 shrink-0 rounded-full border border-sidebar-border object-cover"
+              />
+              <div className="min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
+                <div className="flex items-center gap-1">
+                  <span className="truncate text-[13px] font-semibold">
+                    {user.nickname}
+                  </span>
+                  <ExternalLink className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                </div>
+                <div className="max-w-[120px] truncate text-[10px] text-muted-foreground">
+                  抖音号：{user.unique_id || "—"}
+                </div>
+              </div>
+            </a>
+          ) : (
+            <div className="h-11" />
+          )}
+        </SidebarHeader>
+
+        {/* 菜单 */}
+        <SidebarContent>
+          <SidebarGroup className="p-2">
+            <SidebarGroupContent>
+              <SidebarMenu className="gap-1">
+                {menuItems.map((item) => {
+                  const isActive = active === item.key
+                  return (
+                    <SidebarMenuItem key={item.key}>
+                      <SidebarMenuButton
+                        isActive={isActive}
+                        tooltip={item.label}
+                        onClick={() => onSelect(item.key)}
+                        className={cn(
+                          "h-9 gap-2.5 rounded-lg px-2.5 text-[13px] font-medium",
+                          isActive &&
+                            "data-active:bg-primary data-active:text-primary-foreground data-active:hover:bg-primary/90 data-active:hover:text-primary-foreground"
+                        )}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+
+        {/* 折叠按钮 */}
+        <SidebarFooter className="border-t border-sidebar-border p-2">
+          <SidebarMenu>
+            <SidebarMenuItem className={cn(collapsed ? "self-center" : "self-end")}>
+              <SidebarMenuButton
+                tooltip={collapsed ? "展开菜单" : "收起菜单"}
+                onClick={toggleSidebar}
+                aria-label={collapsed ? "展开菜单" : "收起菜单"}
+                className={cn(
+                  "size-8 justify-center rounded-lg p-0 text-muted-foreground",
+                  collapsed ? "" : "group-data-[collapsible=icon]:mx-auto"
+                )}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="size-4" />
+                ) : (
+                  <PanelLeftClose className="size-4" />
+                )}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      </SidebarRoot>
+    </TooltipProvider>
+  )
+}

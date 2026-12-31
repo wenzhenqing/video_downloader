@@ -1,0 +1,27 @@
+[project]
+name = "douyin-downloader"
+version = "0.1.0"
+description = "抖音短视频下载工具 - 无水印高清批量下载"
+authors = [
+    { name = "wen", email = "3613351990@qq.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.170.3",
+    "python-dotenv>=1.0.0",
+    "selenium>=4.55.0",
+    "uvicorn[standard]>=0.58.0",
+]
+
+# 打包 exe 所需工具（uv sync 默认安装 dev 组，uv run nuitka 可直接调用）
+[dependency-groups]
+dev = [
+    "nuitka>=4.5",
+]
+
+# 注意：本项目源码是单文件入口 src/app.py，不是 Python 包。
+# uv_build 只支持包含 __init__.py 的包结构，无法构建单文件模块，
+# 因此这里刻意不配置 [build-system]。uv 会将本项目按虚拟项目（非可安装包）处理，
+# `uv run` / `uv sync` 不受影响。
+# 若未来需要打包成 wheel/发布，应先把 src 组织成包结构（如 src/douyin_downloader/__init__.py），
+# 再恢复 [build-system]。

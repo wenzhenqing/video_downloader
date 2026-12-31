@@ -1,0 +1,55 @@
+# 日志文件
+*.log
+
+# Cookie文件
+cookies.txt
+
+# 配置和数据文件
+.env
+.env.*
+!.env.example
+settings.json
+download_history.json
+favorites.json
+
+# 下载的视频与浏览器驱动（体积大，不入库）
+downloads/
+drivers/
+
+# 本地工具记忆
+.workbuddy/
+
+# 构建产物
+dist/
+build/
+*.spec
+
+# Python环境与缓存
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.Python
+
+# 临时文件
+*.tmp
+*.bak
+*.swp
+*.vbs
+
+# IDE配置
+.vscode/
+.idea/
+*.iml
+
+# 操作系统文件
+Thumbs.db
+.DS_Store
+
+# 图标生成文件（可选保留）
+icon.png
+
+# 启动脚本（可选保留）
+启动下载器.bat
+启动下载器.vbs
+打包.bat

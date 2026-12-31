@@ -1,0 +1,40 @@
+import { useEffect, useState } from "react"
+import { Search } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+
+interface ToolbarProps {
+  url: string
+  onUrlChange: (v: string) => void
+  onFetch: () => void
+}
+
+export function Toolbar({ url, onUrlChange, onFetch }: ToolbarProps) {
+  const [value, setValue] = useState(url)
+
+  useEffect(() => {
+    setValue(url)
+  }, [url])
+
+  return (
+    <div className="flex w-full max-w-[560px] flex-wrap items-center justify-center gap-2">
+      <Input
+        value={value}
+        onChange={(e) => {
+          setValue(e.target.value)
+          onUrlChange(e.target.value)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") onFetch()
+        }}
+        placeholder="粘贴抖音博主主页链接或视频链接"
+        className="h-10 w-full text-[13px] sm:w-[400px]"
+      />
+      <Button size="sm" onClick={onFetch} className="h-10 px-4">
+        <Search className="size-4" />
+        获取作品
+      </Button>
+    </div>
+  )
+}
