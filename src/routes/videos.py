@@ -1,6 +1,7 @@
 """视频列表与播放相关路由"""
 
 import logging
+import mimetypes
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -8,12 +9,14 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from api.client import open_upstream_stream
 from api.douyin import fetch_video_detail_item
 from core.videos import (
+    extract_best_video_url,
+    extract_images,
     get_collect_videos,
     get_favorite_videos,
     get_following_list,
     get_single_video,
     get_user_videos_from_api,
-    get_video_detail,
+    is_hevc_file,
 )
 from tools.storage import get_downloaded_path
 
@@ -100,7 +103,7 @@ async def fetch_videos(request: Request):
             if not videos:
                 return {
                     "success": False,
-                    "message": "未找到视频。可能原因:\n1. 链接格式不正确\n2. 登录已失效，请重新扫码登录\n3. 该账号为私密账号",
+                    "message": "未找到视频。可能原因:\n1. 链接格式不正确\n2. 登录已失效，请重新登录\n3. 该账号为私密账号",
                 }
             return {
                 "success": True,
@@ -147,34 +150,67 @@ def video_author(video_id: str):
     }
 
 
+def _resolve_remote_media_url(video_id, index=0):
+    """从作品详情中解析指定序号的图片/动图/视频地址"""
+    item = fetch_video_detail_item(video_id)
+    if not item:
+        return ""
+    images = extract_images(item)
+    if images:
+        if 0 <= index < len(images):
+            image = images[index]
+            return image.get("video_url") or image.get("url") or ""
+        return ""
+    return extract_best_video_url(item.get("video") or {}) or ""
+
+
 @router.get("/api/play/{video_id}")
-def proxy_play(video_id: str, request: Request, url: str = ""):
-    local_path = get_downloaded_path(video_id)
-    if local_path:
-        return FileResponse(local_path, media_type="video/mp4")
+def proxy_play(video_id: str, request: Request, url: str = "", index: int = 0):
+    local_path = get_downloaded_path(video_id, index)
+    # 本地已下载文件若是 H.265/HEVC，Electron(Chromium) 只能播声音、画面黑屏，
+    # 此时改走远程 H.264 播放源；只有解析不到远程地址时才退回本地文件。
+    local_hevc = bool(local_path) and is_hevc_file(local_path)
+    if local_path and not local_hevc:
+        media_type = mimetypes.guess_type(local_path)[0] or "application/octet-stream"
+        return FileResponse(local_path, media_type=media_type)
+    if local_hevc:
+        logger.info("Local file is HEVC, falling back to remote H.264 stream: {}".format(video_id))
+        fresh_url = _resolve_remote_media_url(video_id, index)
+        url = fresh_url or url
+        if not url:
+            media_type = mimetypes.guess_type(local_path)[0] or "application/octet-stream"
+            return FileResponse(local_path, media_type=media_type)
+    elif not url:
+        url = _resolve_remote_media_url(video_id, index)
     if not url:
-        url = get_video_detail(video_id) or ""
-    if not url:
-        return JSONResponse({"error": "缺少视频地址"}, status_code=400)
+        return JSONResponse({"error": "缺少播放地址"}, status_code=400)
 
     range_header = request.headers.get("range")
     try:
         upstream = open_upstream_stream(url, range_header)
     except Exception as e:
-        logger.warning("Video proxy first attempt failed, refreshing url: {}".format(e))
-        fresh_url = get_video_detail(video_id)
+        logger.warning("Media proxy first attempt failed, refreshing url: {}".format(e))
+        fresh_url = _resolve_remote_media_url(video_id, index)
         if not fresh_url or fresh_url == url:
-            logger.error("Video proxy play failed: {}".format(e))
+            logger.error("Media proxy play failed: {}".format(e))
             return JSONResponse({"error": str(e)}, status_code=502)
         try:
             upstream = open_upstream_stream(fresh_url, range_header)
         except Exception as e2:
-            logger.error("Video proxy play failed after refresh: {}".format(e2))
+            logger.error("Media proxy play failed after refresh: {}".format(e2))
             return JSONResponse({"error": str(e2)}, status_code=502)
 
     status = getattr(upstream, "status", 200)
-    content_type = upstream.headers.get("Content-Type", "video/mp4")
-    headers = {"Accept-Ranges": upstream.headers.get("Accept-Ranges", "bytes"), "Cache-Control": "no-store"}
+    content_type = (
+        upstream.headers.get("Content-Type")
+        or mimetypes.guess_type(url)[0]
+        or "application/octet-stream"
+    )
+    cache_control = "private, max-age=600" if content_type.startswith("image/") else "no-store"
+    headers = {
+        "Accept-Ranges": upstream.headers.get("Accept-Ranges", "bytes"),
+        "Cache-Control": cache_control,
+    }
     if upstream.headers.get("Content-Range"):
         headers["Content-Range"] = upstream.headers["Content-Range"]
     if upstream.headers.get("Content-Length"):

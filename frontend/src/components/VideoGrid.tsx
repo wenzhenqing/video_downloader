@@ -19,16 +19,16 @@ export function VideoGrid({ mode, videos, selectedIds, onToggle, onPreview, onDo
   if (videos.length === 0) {
     const isSingle = mode === "single"
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 px-5 pb-10 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 px-3 pb-10 text-center sm:px-5">
         {emptySlot}
-        <div className="flex flex-col items-center">
+        <div className="flex flex-col items-center px-2">
           <div className="mb-3 opacity-30">
             <Clapperboard className="size-12" />
           </div>
-          <h2 className="mb-2 text-lg font-medium text-muted-foreground">
+          <h2 className="mb-2 text-base font-medium text-muted-foreground sm:text-lg">
             {isSingle ? "粘贴单个视频链接开始" : "粘贴博主主页链接开始"}
           </h2>
-          <p className="text-sm text-muted-foreground/70">
+          <p className="text-xs text-muted-foreground/70 sm:text-sm">
             {isSingle
               ? "支持抖音视频链接或分享链接，自动解析单个视频"
               : "支持抖音博主主页链接，自动获取全部作品列表"}
@@ -39,7 +39,7 @@ export function VideoGrid({ mode, videos, selectedIds, onToggle, onPreview, onDo
   }
 
   return (
-    <div className="grid grid-cols-2 gap-1.5 px-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-1.5 px-3 sm:grid-cols-3 sm:px-5 md:grid-cols-4 lg:grid-cols-5">
       {videos.map((video) => (
         <VideoCard
           key={video.id}

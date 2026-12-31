@@ -27,6 +27,8 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
   const [fetchingAll, setFetchingAll] = useState(false)
   const [allProgress, setAllProgress] = useState({ loaded: 0, total: 0 })
   const [allDone, setAllDone] = useState(false)
+  // 中途取消/失败后保留进度，按钮显示「继续获取」并从断点续拉
+  const [allPaused, setAllPaused] = useState(false)
   const loaded = useRef(false)
   const loadingRef = useRef(false)
   const maxTimeRef = useRef(0)
@@ -43,7 +45,11 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
         const cursor = reset ? 0 : maxTimeRef.current
         const data = await api.getFollowingList(cursor, 20)
         if (data.success && data.users) {
-          if (reset) seenRef.current.clear()
+          if (reset) {
+            seenRef.current.clear()
+            setAllPaused(false)
+            setAllDone(false)
+          }
           const fresh = data.users.filter((u, i) => {
             const key = u.sec_uid || `${u.nickname}#${i}`
             if (seenRef.current.has(key)) return false
@@ -143,35 +149,44 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
       cancelAllRef.current = true
       return
     }
+    // 上次中断过且未全部获取完：保留已加载数据，从断点继续
+    const resuming = allPaused && !allDone
     fetchingAllRef.current = true
     cancelAllRef.current = false
     setFetchingAll(true)
     setAllDone(false)
+    setAllPaused(false)
     setLoading(true)
-    setUsers([])
-    seenRef.current = new Set()
-    setAllProgress({ loaded: 0, total })
+    if (!resuming) {
+      setUsers([])
+      seenRef.current = new Set()
+      maxTimeRef.current = 0
+      setAllProgress({ loaded: 0, total })
+    } else {
+      setAllProgress({ loaded: seenRef.current.size, total: total || 0 })
+    }
 
-    let cursor = 0
+    let cursor = resuming ? maxTimeRef.current : 0
     let more = true
     let guard = 0
     let finalTotal = 0
-    let firstBatch = true
-    const batchSeen = new Set<string>()
+    let firstBatch = !resuming
+    let failed = false
+    const seenSet = seenRef.current
 
     try {
       while (more && !cancelAllRef.current && guard < 1000) {
         guard++
         const data = await api.getFollowingList(cursor, 50)
         if (!data.success || !data.users) {
+          failed = true
           onToast(data.message || "获取关注列表失败", "error")
           break
         }
         const fresh = data.users.filter((u) => {
-          const key = u.sec_uid || `${u.nickname}#${batchSeen.size}`
-          if (batchSeen.has(key)) return false
-          batchSeen.add(key)
-          seenRef.current.add(key)
+          const key = u.sec_uid || `${u.nickname}#${seenSet.size}`
+          if (seenSet.has(key)) return false
+          seenSet.add(key)
           return true
         })
         if (fresh.length > 0) {
@@ -179,7 +194,7 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
           firstBatch = false
         }
         if (data.total) finalTotal = data.total
-        setAllProgress({ loaded: batchSeen.size, total: finalTotal || total })
+        setAllProgress({ loaded: seenSet.size, total: finalTotal || total })
         const nextCursor = data.max_time || 0
         more = !!data.has_more && fresh.length > 0 && nextCursor > 0 && nextCursor !== cursor
         cursor = nextCursor
@@ -187,12 +202,18 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
         setHasMore(more)
       }
       if (cancelAllRef.current) {
-        onToast(`已停止获取，当前共 ${batchSeen.size} 人`)
+        // 取消后保留已获取的数据与游标，下次点击可继续获取
+        setAllPaused(true)
+        onToast(`已停止获取，当前共 ${seenSet.size} 人`)
+      } else if (failed) {
+        setAllPaused(true)
       } else {
+        setAllPaused(false)
         setAllDone(true)
-        onToast(`已获取全部 ${batchSeen.size} 位关注用户`, "success")
+        onToast(`已获取全部 ${seenSet.size} 位关注用户`, "success")
       }
     } catch {
+      setAllPaused(true)
       onToast("网络请求失败", "error")
     } finally {
       fetchingAllRef.current = false
@@ -204,12 +225,12 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
 
   if (users.length === 0 && !loading) {
     return (
-      <div className="flex flex-col items-center px-5 py-16 text-center">
+      <div className="flex flex-col items-center px-3 py-16 text-center sm:px-5">
         <div className="mb-3 opacity-30">
           <UserRound className="size-12" />
         </div>
-        <h2 className="mb-2 text-lg font-medium text-muted-foreground">暂无关注</h2>
-        <p className="text-sm text-muted-foreground/70">你关注的博主会显示在这里</p>
+        <h2 className="mb-2 text-base font-medium text-muted-foreground sm:text-lg">暂无关注</h2>
+        <p className="text-xs text-muted-foreground/70 sm:text-sm">你关注的博主会显示在这里</p>
       </div>
     )
   }
@@ -219,7 +240,12 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
       {active && (
         <HeaderSlot>
           <div className="flex w-full min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+            <div
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 sm:gap-2",
+                searchOpen && "max-sm:hidden"
+              )}
+            >
               <h2 className="shrink-0 text-base font-semibold">关注</h2>
               <Button
                 type="button"
@@ -243,20 +269,34 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
               <FetchAllButton
                 fetching={fetchingAll}
                 done={allDone}
+                resumable={allPaused}
                 progressText={
                   allProgress.total
                     ? `(${allProgress.loaded}/${allProgress.total})`
                     : `(${allProgress.loaded})`
                 }
                 onClick={fetchAll}
-                title={fetchingAll ? "点击停止获取全部" : "自动翻页获取全部关注用户"}
+                title={
+                  fetchingAll
+                    ? "点击停止获取全部"
+                    : allPaused
+                      ? "从上次中断处继续获取，已获取的数据会保留"
+                      : "自动翻页获取全部关注用户"
+                }
               />
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              className={cn(
+                "flex shrink-0 items-center gap-1.5",
+                searchOpen && "max-sm:flex-1"
+              )}
+            >
               <div
                 className={cn(
                   "flex items-center overflow-hidden transition-all duration-300 ease-out",
-                  searchOpen ? "w-64 opacity-100 sm:w-72" : "w-0 opacity-0"
+                  searchOpen
+                    ? "flex-1 opacity-100 sm:flex-none sm:w-64 md:w-72"
+                    : "w-0 opacity-0"
                 )}
               >
                 <Input
@@ -285,19 +325,19 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
       )}
 
       {users.length === 0 && loading ? (
-        <div className="flex flex-col items-center px-5 py-16 text-center text-muted-foreground">
+        <div className="flex flex-col items-center px-3 py-16 text-center text-muted-foreground sm:px-5">
           <Loader2 className="mb-3 size-8 animate-spin text-primary" />
           <p className="text-sm">正在加载关注列表...</p>
         </div>
       ) : filteredUsers.length === 0 ? (
-        <div className="flex flex-col items-center px-5 py-16 text-center">
+        <div className="flex flex-col items-center px-3 py-16 text-center sm:px-5">
           <div className="mb-3 opacity-30">
             <Search className="size-10" />
           </div>
           <p className="text-sm text-muted-foreground">未找到匹配「{keyword}」的关注用户</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5 px-5 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 px-3 pt-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-3">
           {filteredUsers.map((user, i) => (
             <motion.div
               key={user.sec_uid || user.nickname + i}

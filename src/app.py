@@ -54,6 +54,10 @@ def open_browser():
         logger.error("Failed to open browser: {}".format(e))
 
 
+def _env_flag_enabled(name):
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 if __name__ == "__main__":
     logger.info("=" * 50)
     logger.info("Douyin Downloader - Windows Version")
@@ -64,8 +68,10 @@ if __name__ == "__main__":
     logger.info("Log file: {}".format(LOG_FILE))
     logger.info("=" * 50)
 
-    # 后台线程自动打开浏览器，避免阻塞服务启动
-    threading.Thread(target=open_browser, daemon=True).start()
+    # 独立运行（浏览器模式）时后台自动打开浏览器；
+    # Electron 桌面端设置 DOUYIN_NO_BROWSER=1，由桌面窗口加载页面
+    if not _env_flag_enabled("DOUYIN_NO_BROWSER"):
+        threading.Thread(target=open_browser, daemon=True).start()
 
     import uvicorn
 

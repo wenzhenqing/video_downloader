@@ -22,7 +22,9 @@ drivers/
 # 构建产物
 dist/
 build/
+release/
 *.spec
+node_modules/
 
 # Python环境与缓存
 .venv/
@@ -31,11 +33,22 @@ __pycache__/
 *.pyo
 .Python
 
+# Android 构建产物与本地配置（android/ 源码入库，产物不入库）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+
 # 临时文件
 *.tmp
+*.tmp.yml
 *.bak
 *.swp
 *.vbs
+
+# 设计工具源文件（本地保留，不入库）
+*.miora
 
 # IDE配置
 .vscode/

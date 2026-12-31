@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
+from config import IS_ANDROID
 from tools.storage import (
     get_download_dir,
     load_settings,
@@ -61,6 +62,9 @@ async def update_settings(request: Request):
 
 @router.post("/api/browse_folder")
 def browse_folder():
+    if IS_ANDROID:
+        # Android 使用固定公共下载目录，系统目录选择器返回的是 SAF URI，Python 无法直接写入
+        return {"success": False, "message": "Android 端下载目录固定为系统「下载/DouyinDownloader」"}
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -85,6 +89,13 @@ def browse_folder():
 
 @router.post("/api/open_downloads")
 def open_downloads():
+    if IS_ANDROID:
+        try:
+            import android_bridge
+
+            return android_bridge.open_downloads(str(get_download_dir()))
+        except Exception as e:
+            return {"success": False, "message": str(e)}
     try:
         path = str(get_download_dir())
         if not os.path.exists(path):

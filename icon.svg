@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="64" y1="24" x2="448" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF4D73"/>
+      <stop offset="0.55" stop-color="#F52955"/>
+      <stop offset="1" stop-color="#D91246"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(150 92) rotate(48) scale(300)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cyan" x1="370" y1="82" x2="436" y2="152" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5FFBF4"/>
+      <stop offset="1" stop-color="#20E3DD"/>
+    </linearGradient>
+    <filter id="glyphShadow" x="80" y="70" width="352" height="384" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#8A0A2C" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- 圆角底板 -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#glow)"/>
+  <rect x="17.5" y="17.5" width="477" height="477" rx="110.5" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="3"/>
+
+  <!-- 下载箭头与托盘 -->
+  <g filter="url(#glyphShadow)" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 128V292"/>
+    <path d="M170 218L256 308L342 218"/>
+    <path d="M140 392H372" stroke-width="40"/>
+  </g>
+
+  <!-- 抖音青点缀 -->
+  <path d="M400 78C404.5 102 414 111.5 438 116C414 120.5 404.5 130 400 154C395.5 130 386 120.5 362 116C386 111.5 395.5 102 400 78Z" fill="url(#cyan)"/>
+</svg>

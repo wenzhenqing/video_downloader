@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from core.videos import (
     build_author_folder_name,
     extract_author_info,
     extract_author_uid,
+    format_publish_time,
     get_video_detail,
     is_complete_author_id,
 )
@@ -40,7 +42,7 @@ lock = threading.Lock()
 download_semaphore = threading.Semaphore(DOWNLOAD_MAX_CONCURRENCY)
 
 
-def download_file(url, filepath, task_id):
+def download_file(url, filepath, task_id, message_prefix="下载中", progress_base_pct=0.0, progress_span_pct=100.0):
     headers = {
         "User-Agent": DOUYIN_USER_AGENT,
         "Referer": DOUYIN_REFERER,
@@ -65,34 +67,134 @@ def download_file(url, filepath, task_id):
                 break
             f.write(chunk)
             downloaded += len(chunk)
-            progress = (downloaded / file_size) * 100 if file_size > 0 else 0
+            progress = (
+                progress_base_pct + (downloaded / file_size) * progress_span_pct
+                if file_size > 0
+                else progress_base_pct
+            )
             with lock:
                 download_tasks[task_id]["progress"] = progress
                 if file_size > 0:
-                    download_tasks[task_id]["message"] = "下载中... {:.1f}% ({:.1f}MB/{:.1f}MB)".format(
-                        progress, downloaded / 1024 / 1024, file_size / 1024 / 1024
+                    download_tasks[task_id]["message"] = "{}... {:.1f}% ({:.1f}MB/{:.1f}MB)".format(
+                        message_prefix,
+                        (downloaded / file_size) * 100,
+                        downloaded / 1024 / 1024,
+                        file_size / 1024 / 1024,
                     )
                 else:
-                    download_tasks[task_id]["message"] = "下载中... {:.1f}MB".format(downloaded / 1024 / 1024)
+                    download_tasks[task_id]["message"] = "{}... {:.1f}MB".format(
+                        message_prefix, downloaded / 1024 / 1024
+                    )
     return downloaded
 
 
-def _record_history(video_id, video_title, video_page_url, author_nickname, author_id, final_filepath):
+def _record_history(video_id, video_title, video_page_url, author_nickname, author_id, final_paths, media_type="video", publish_time=""):
+    if not isinstance(final_paths, (list, tuple)):
+        final_paths = [final_paths]
+    paths = [Path(p) for p in final_paths]
+    existing = [p for p in paths if p.exists()]
     history = load_history()
     history[video_id] = {
         "title": video_title,
         "url": video_page_url or "",
         "author_nickname": author_nickname or "",
         "author_id": author_id or "",
-        "local_path": str(final_filepath),
+        "local_path": str(paths[0]),
+        "local_paths": [str(p) for p in paths],
+        "media_type": media_type,
+        "publish_time": publish_time or "",
         "download_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "file_size": final_filepath.stat().st_size,
+        "file_size": sum(p.stat().st_size for p in existing),
     }
     save_history(history)
 
 
+def _guess_media_ext(url, default=".jpg"):
+    suffix = Path(urllib.parse.urlparse(url).path).suffix.lower()
+    if suffix in (".mp4", ".webp", ".jpg", ".jpeg", ".png", ".gif", ".avif", ".mov"):
+        return suffix
+    return default
+
+
+def _normalize_publish_time(value):
+    """统一发布时间格式为 YYYY-MM-DD HH:MM:SS（兼容时间戳与已格式化字符串）"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if re.match(r"^\d{4}-\d{2}-\d{2}", text):
+        return text
+    return format_publish_time(text)
+
+
+def _build_media_base_name(author_nickname, safe_title, video_id, publish_date=""):
+    """生成下载文件名：视频标题_#发布日期_#@用户名_#视频唯一ID（无发布日期时省略日期段）"""
+    author = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", (author_nickname or "").strip())
+    author = author.lstrip("@").strip(" .")[:40] or "未知用户"
+    date_part = "{}_#".format(publish_date) if publish_date else ""
+    return "{}_#{}{}_#{}".format(safe_title, date_part, "@" + author, video_id)
+
+
+def _name_contains_video_id(name, video_id):
+    """判断文件/文件夹名是否包含独立的视频唯一ID标记"""
+    pattern = r"(?:^|[^0-9]){}(?:$|[^0-9])".format(re.escape(str(video_id)))
+    return re.search(pattern, name) is not None
+
+
+def _find_existing_download(video_id, target_dir, min_count=1):
+    """通过视频唯一ID查找已下载资源：优先查历史记录，再扫描作者目录中的文件/文件夹"""
+    history_entry = load_history().get(video_id)
+    if isinstance(history_entry, dict):
+        raw_paths = history_entry.get("local_paths")
+        if not raw_paths:
+            raw_paths = [history_entry.get("local_path", "")]
+        existing_paths = []
+        for raw in raw_paths or []:
+            if not raw:
+                continue
+            try:
+                p = Path(raw)
+                if p.is_file() and p.stat().st_size > 0:
+                    existing_paths.append(p)
+            except OSError:
+                continue
+        if len(existing_paths) >= min_count:
+            return existing_paths
+
+    if not target_dir or not target_dir.is_dir():
+        return []
+
+    direct_files = []
+    folder_files = []
+    try:
+        entries = sorted(target_dir.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+    for entry in entries:
+        if not _name_contains_video_id(entry.name, video_id):
+            continue
+        try:
+            if entry.is_file():
+                if entry.stat().st_size > 0:
+                    direct_files.append(entry)
+            elif entry.is_dir():
+                nested = sorted(
+                    (p for p in entry.rglob("*") if p.is_file() and p.stat().st_size > 0),
+                    key=lambda p: p.name,
+                )
+                if len(nested) >= min_count:
+                    folder_files.extend(nested)
+        except OSError:
+            continue
+    if len(folder_files) >= min_count:
+        return folder_files
+    if len(direct_files) >= min_count:
+        return direct_files
+    return []
+
+
 def download_video(video_id, video_title, download_url=None, video_page_url=None,
-                  author_nickname=None, author_id=None):
+                  author_nickname=None, author_id=None, images=None, media_type=None,
+                  publish_time=None):
     task_id = "task_{}_{}".format(video_id, int(time.time()))
     with lock:
         download_tasks[task_id] = {
@@ -104,7 +206,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
         }
 
     def _download():
-        nonlocal author_nickname, author_id
+        nonlocal author_nickname, author_id, publish_time
 
         try:
             download_semaphore.acquire()
@@ -123,18 +225,21 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                     download_tasks[task_id].update({"status": "error", "message": "下载目录不存在"})
                 return
 
-            safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", video_title)[:100]
+            publish_time = _normalize_publish_time(publish_time)
+            safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", video_title)[:60]
             if not safe_title or safe_title == "_":
                 safe_title = "video"
 
-            # 列表数据缺少抖音号时，从视频详情接口补取完整作者标识
-            if not author_nickname or not is_complete_author_id(author_id):
+            # 列表数据缺少抖音号或发布时间时，从视频详情接口补取完整作者标识与发布时间
+            if not author_nickname or not is_complete_author_id(author_id) or not publish_time:
                 detail_item = fetch_video_detail_item(video_id)
                 if detail_item:
                     detail_nickname, detail_id = extract_author_info(detail_item)
                     author_nickname = author_nickname or detail_nickname
                     if detail_id and not is_complete_author_id(author_id):
                         author_id = detail_id
+                    if not publish_time:
+                        publish_time = format_publish_time(detail_item.get("create_time"))
 
             # 在下载目录下按作者创建文件夹：@用户名_#抖音号_#UID
             # 用 UID 判断作者是否已存在；用户名或抖音号变化时同步重命名文件夹
@@ -170,22 +275,156 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                 logger.warning("Create author folder failed: {}, fallback to download dir".format(mkdir_err))
                 target_dir = download_dir
             logger.info("Author folder: {}".format(target_dir))
+            publish_date = publish_time[:10] if publish_time else ""
+            base_name = _build_media_base_name(author_nickname, safe_title, video_id, publish_date)
 
-            # 文件命名规则：标题_视频ID
-            final_filepath = target_dir / "{}_{}.mp4".format(safe_title, video_id)
+            if images:
+                # 图文 / 图集 / 实况动图：逐张下载，实况动图下载其视频流
+                targets = []
+                for img in images:
+                    if not isinstance(img, dict):
+                        continue
+                    live_url = (img.get("video_url") or "").strip() if img.get("is_live") or img.get("video_url") else ""
+                    image_url = (img.get("download_url") or img.get("url") or "").strip()
+                    item_url = live_url or image_url
+                    if not item_url:
+                        continue
+                    is_live = bool(live_url)
+                    suffix = _guess_media_ext(item_url, ".mp4" if is_live else ".jpg")
+                    targets.append((item_url, suffix, is_live))
+                if not targets:
+                    with lock:
+                        download_tasks[task_id].update({"status": "error", "message": "无法获取图片下载地址"})
+                    return
 
-            # 同名文件已存在时直接跳过，不重复下载
-            if final_filepath.exists() and final_filepath.stat().st_size > 0:
-                logger.info("File already exists, skip download: {}".format(final_filepath))
+                total_files = len(targets)
+                # 通过视频唯一ID判断是否已经下载，已下载则直接跳过
+                existing_paths = _find_existing_download(video_id, target_dir, min_count=total_files)
+                if existing_paths:
+                    logger.info("Media already downloaded by video ID, skip: {}".format(video_id))
+                    with lock:
+                        download_tasks[task_id].update({
+                            "status": "completed",
+                            "progress": 100,
+                            "message": "已下载，跳过当前作品",
+                            "video_path": str(existing_paths[0]),
+                        })
+                    _record_history(
+                        video_id, video_title, video_page_url, author_nickname, author_id,
+                        existing_paths, "images", publish_time,
+                    )
+                    return
+
+                media_dir = target_dir
+                if total_files > 1:
+                    # 多图作品：在作者目录下创建作品文件夹，再统一放入其中
+                    media_dir = target_dir / base_name
+                    try:
+                        media_dir.mkdir(parents=True, exist_ok=True)
+                    except Exception as mkdir_err:
+                        logger.warning(
+                            "Create media folder failed: {}, fallback to author dir".format(mkdir_err)
+                        )
+                        media_dir = target_dir
+                final_paths = []
+                for idx, (_, suffix, _) in enumerate(targets):
+                    if total_files > 1:
+                        name = "{}_{:02d}{}".format(base_name, idx + 1, suffix)
+                        final_paths.append(media_dir / name)
+                    else:
+                        final_paths.append(media_dir / "{}{}".format(base_name, suffix))
+
+                total_downloaded = 0
+                system_temp = Path(tempfile.gettempdir())
+                for idx, (item_url, suffix, is_live) in enumerate(targets):
+                    final_filepath = final_paths[idx]
+                    if final_filepath.exists() and final_filepath.stat().st_size > 0:
+                        total_downloaded += final_filepath.stat().st_size
+                        continue
+
+                    temp_suffix = random.randint(10000, 99999)
+                    temp_filepath = system_temp / "douyin_dl_{}_{}_{}{}".format(
+                        video_id, idx, temp_suffix, suffix
+                    )
+                    if temp_filepath.exists():
+                        try:
+                            temp_filepath.unlink()
+                        except Exception:
+                            pass
+
+                    label = "下载动图" if is_live else "下载图片"
+                    if total_files > 1:
+                        label = "{} {}/{}".format(label, idx + 1, total_files)
+                    with lock:
+                        download_tasks[task_id]["message"] = label + "..."
+                    try:
+                        downloaded = download_file(
+                            item_url,
+                            str(temp_filepath),
+                            task_id,
+                            message_prefix=label,
+                            progress_base_pct=(idx / total_files) * 100.0,
+                            progress_span_pct=100.0 / total_files,
+                        )
+                    except Exception as dl_err:
+                        logger.error("Download image failed: {}".format(dl_err))
+                        with lock:
+                            download_tasks[task_id].update({
+                                "status": "error",
+                                "message": "下载失败: {}".format(str(dl_err)),
+                            })
+                        return
+
+                    if not temp_filepath.exists() or temp_filepath.stat().st_size == 0:
+                        with lock:
+                            download_tasks[task_id].update({"status": "error", "message": "下载失败，文件无效或为空"})
+                        return
+                    try:
+                        shutil.move(str(temp_filepath), str(final_filepath))
+                    except Exception as move_err:
+                        logger.warning("Move failed: {}, trying copy...".format(move_err))
+                        try:
+                            shutil.copy2(str(temp_filepath), str(final_filepath))
+                            temp_filepath.unlink()
+                        except Exception:
+                            final_filepath = temp_filepath
+                    final_paths[idx] = final_filepath
+                    total_downloaded += downloaded
+
                 with lock:
                     download_tasks[task_id].update({
                         "status": "completed",
                         "progress": 100,
-                        "message": "文件已存在，跳过下载",
-                        "video_path": str(final_filepath),
+                        "message": "下载完成！(共 {} 个文件, {:.1f}MB)".format(
+                            total_files, total_downloaded / 1024 / 1024
+                        ),
+                        "video_path": str(final_paths[0]),
                     })
-                _record_history(video_id, video_title, video_page_url, author_nickname, author_id, final_filepath)
+                _record_history(
+                    video_id, video_title, video_page_url, author_nickname, author_id,
+                    final_paths, "images", publish_time,
+                )
                 return
+
+            # 通过视频唯一ID判断是否已经下载，已下载则直接跳过（不再依赖旧文件名判断）
+            existing_paths = _find_existing_download(video_id, target_dir)
+            if existing_paths:
+                logger.info("Video already downloaded by video ID, skip: {}".format(video_id))
+                with lock:
+                    download_tasks[task_id].update({
+                        "status": "completed",
+                        "progress": 100,
+                        "message": "已下载，跳过当前作品",
+                        "video_path": str(existing_paths[0]),
+                    })
+                _record_history(
+                    video_id, video_title, video_page_url, author_nickname, author_id,
+                    existing_paths, media_type or "video", publish_time,
+                )
+                return
+
+            # 文件命名规则：@用户名_#视频标题_#视频唯一ID
+            final_filepath = target_dir / "{}.mp4".format(base_name)
 
             system_temp = Path(tempfile.gettempdir())
             temp_suffix = random.randint(10000, 99999)
@@ -254,7 +493,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                         "message": "下载完成！({:.1f}MB)".format(downloaded / 1024 / 1024),
                         "video_path": str(final_filepath),
                     })
-                _record_history(video_id, video_title, video_page_url, author_nickname, author_id, final_filepath)
+                _record_history(video_id, video_title, video_page_url, author_nickname, author_id, final_filepath, media_type or "video", publish_time)
             else:
                 logger.error("Final file verification failed")
                 if final_filepath.exists():

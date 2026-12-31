@@ -5,6 +5,8 @@ import type {
   FetchVideosResponse,
   FollowingListResponse,
   Settings,
+  UrlDownloadTask,
+  UrlProbeResult,
   UserInfo,
   Video,
 } from "@/lib/types"
@@ -42,6 +44,43 @@ export const api = {
     statuses: Record<string, { status: string; progress: number; message: string }>
   }> {
     return request("/api/download_status", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ task_ids: taskIds }),
+    })
+  },
+
+  // ===== 视频链接（M3U8）下载 =====
+  probeUrl(payload: {
+    url: string
+    referer?: string
+    cookie?: string
+  }): Promise<UrlProbeResult> {
+    return request<UrlProbeResult>("/api/url_probe", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    })
+  },
+
+  startUrlDownload(payload: {
+    url: string
+    filename?: string
+    referer?: string
+    cookie?: string
+  }): Promise<{ success: boolean; message?: string; task?: UrlDownloadTask }> {
+    return request("/api/url_download", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    })
+  },
+
+  urlDownloadStatus(taskIds: string[]): Promise<{
+    success: boolean
+    tasks: Record<string, UrlDownloadTask>
+  }> {
+    return request("/api/url_download_status", {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({ task_ids: taskIds }),
@@ -102,7 +141,20 @@ export const api = {
 
   getHistory(): Promise<{
     success: boolean
-    history: Record<string, { title: string; url: string; local_path: string; download_time: string; file_size: number }>
+    history: Record<
+      string,
+      {
+        title: string
+        url: string
+        local_path: string
+        local_paths?: string[]
+        media_type?: string
+        author_nickname?: string
+        publish_time?: string
+        download_time: string
+        file_size: number
+      }
+    >
   }> {
     return request("/api/history")
   },
@@ -135,6 +187,40 @@ export const api = {
 
   autoLogin(): Promise<{ success: boolean; message: string }> {
     return request("/api/auto_login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({}),
+    })
+  },
+
+  getPlatform(): Promise<{ platform: string }> {
+    return request("/api/platform")
+  },
+
+  importCookies(cookie: string): Promise<{
+    success: boolean
+    message: string
+    cookie_count?: number
+    nickname?: string
+  }> {
+    return request("/api/import_cookies", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ cookie }),
+    })
+  },
+
+  exportCookies(): Promise<{
+    success: boolean
+    cookie?: string
+    cookies?: Array<{ name: string; value: string }>
+    message?: string
+  }> {
+    return request("/api/export_cookies")
+  },
+
+  readClipboard(): Promise<{ success: boolean; text?: string; message?: string }> {
+    return request("/api/clipboard", {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({}),

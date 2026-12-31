@@ -1,3 +1,12 @@
+export interface MediaImage {
+  url: string
+  download_url?: string
+  video_url?: string
+  is_live?: boolean
+  width?: number
+  height?: number
+}
+
 export interface Video {
   id: string
   title: string
@@ -5,12 +14,15 @@ export interface Video {
   url: string
   download_url: string
   play_url: string
+  media_type?: "video" | "images"
+  images?: MediaImage[]
   duration: string
   author_nickname?: string
   author_id?: string
   author_homepage?: string
   author_avatar?: string
   is_top?: boolean
+  publish_time?: string
   downloaded: boolean
   download_time: string
   local_path: string
@@ -85,4 +97,43 @@ export interface FollowingListResponse {
   has_more?: boolean
   max_time?: number
   total?: number
+}
+
+export interface UrlProbeResult {
+  success: boolean
+  message?: string
+  title?: string
+  duration?: number
+  segment_count?: number
+  encrypted?: boolean
+  encryption?: string
+  resolution?: string
+  is_live?: boolean
+  ffmpeg_ready?: boolean
+}
+
+export type UrlDownloadStatus =
+  | "parsing"
+  | "downloading"
+  | "merging"
+  | "completed"
+  | "error"
+
+export interface UrlDownloadTask {
+  task_id: string
+  url: string
+  title: string
+  status: UrlDownloadStatus
+  progress: number
+  message: string
+  file_path: string
+  file_name: string
+  file_size: number
+  duration: number
+  resolution: string
+  segment_count: number
+  done_segments: number
+  error: string
+  created_at: number
+  finished_at: number
 }

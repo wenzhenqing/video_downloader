@@ -57,10 +57,15 @@ def save_settings(settings):
     save_json(SETTINGS_FILE, settings)
 
 
-def get_downloaded_path(video_id):
+def get_downloaded_path(video_id, index=0):
     history = load_history()
     if video_id in history:
-        path = history[video_id].get("local_path", "")
+        item = history[video_id]
+        paths = item.get("local_paths")
+        if isinstance(paths, list) and paths:
+            path = paths[index] if 0 <= index < len(paths) else ""
+        else:
+            path = item.get("local_path", "") if index == 0 else ""
         if path and os.path.exists(path):
             return path
     return None

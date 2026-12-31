@@ -6,24 +6,36 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Nuitka 打包后（--mode=onefile / standalone）：
-#   BASE_DIR          指向 exe 所在目录，用于存放 .env / 日志 / 下载等可写数据
-#   RESOURCE_DIR      指向内置资源目录（onefile 为解包后的临时目录，standalone 为 exe 同目录），
+# Nuitka 打包后（--mode=standalone / onefile）：
+#   RESOURCE_DIR      内置资源目录（standalone 为 exe 同目录，onefile 为解包临时目录），
 #                     用于读取前端静态资源和内置 chromedriver
+#   BASE_DIR          可写数据目录，用于存放 .env / 日志 / 下载等；
+#                     Electron 桌面端通过 DOUYIN_DATA_DIR 指向用户数据目录，
+#                     直接运行 exe 时回退到 exe 所在目录
 _compiled = globals().get("__compiled__")
 IS_FROZEN = _compiled is not None or getattr(sys, "frozen", False)
 if _compiled is not None:
     # Nuitka 不会设置 sys.frozen / sys._MEIPASS；
-    # 编译后模块的 __file__ 位于运行时资源目录（onefile 解包目录 / standalone exe 目录）
+    # 编译后模块的 __file__ 位于运行时资源目录（standalone exe 目录 / onefile 解包目录）
     RESOURCE_DIR = Path(__file__).resolve().parent
     if _compiled.onefile:
         # onefile 下 sys.executable 指向解包目录内的子进程，原始 exe 路径保存在 original_argv0
-        BASE_DIR = Path(_compiled.original_argv0).resolve().parent
+        _exe_dir = Path(_compiled.original_argv0).resolve().parent
     else:
-        BASE_DIR = RESOURCE_DIR
+        _exe_dir = RESOURCE_DIR
 else:
     RESOURCE_DIR = Path(__file__).resolve().parent.parent
-    BASE_DIR = RESOURCE_DIR
+    _exe_dir = RESOURCE_DIR
+
+_data_dir = os.getenv("DOUYIN_DATA_DIR", "").strip()
+if _data_dir:
+    BASE_DIR = Path(_data_dir).expanduser().resolve()
+    try:
+        BASE_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+else:
+    BASE_DIR = _exe_dir
 
 # 加载 .env（不存在时忽略，全部走默认值）
 load_dotenv(BASE_DIR / ".env")
@@ -41,6 +53,10 @@ def _env_int(key, default):
         return default
 
 
+# 运行平台：桌面端默认 desktop；Android（Chaquopy）入口在导入前设置 DOUYIN_PLATFORM=android
+IS_ANDROID = _env("DOUYIN_PLATFORM", "").strip().lower() == "android"
+
+
 # ============ 数据文件 ============
 LOG_FILE = BASE_DIR / _env("LOG_FILE", "downloader.log")
 SETTINGS_FILE = BASE_DIR / "settings.json"
@@ -55,7 +71,11 @@ except OSError:
     pass
 
 # 前端构建产物目录（Vite + React）；打包后从解包资源目录读取
-FRONTEND_DIST = RESOURCE_DIR / "frontend" / "dist"
+# Android 端由原生层把 assets 解包到应用私有目录后通过 DOUYIN_FRONTEND_DIST 指定
+_frontend_dist = _env("DOUYIN_FRONTEND_DIST", "").strip()
+FRONTEND_DIST = (
+    Path(_frontend_dist).expanduser() if _frontend_dist else RESOURCE_DIR / "frontend" / "dist"
+)
 
 # 内置 chromedriver（避免 Selenium Manager 下载卡住）
 _chromedriver_rel = _env("CHROMEDRIVER_PATH", "drivers/chromedriver-win64/chromedriver.exe")
@@ -111,3 +131,9 @@ DOUYIN_LOGIN_TIMEOUT = _env_int("DOUYIN_LOGIN_TIMEOUT", 180)
 DOWNLOAD_MAX_CONCURRENCY = _env_int("DOWNLOAD_MAX_CONCURRENCY", 5)
 DOWNLOAD_CHUNK_SIZE = _env_int("DOWNLOAD_CHUNK_SIZE", 1024 * 512)
 DOWNLOAD_TIMEOUT = _env_int("DOWNLOAD_TIMEOUT", 30)
+
+# ============ 视频链接（M3U8）下载 ============
+M3U8_SEGMENT_CONCURRENCY = _env_int("M3U8_SEGMENT_CONCURRENCY", 8)
+M3U8_MAX_RETRIES = _env_int("M3U8_MAX_RETRIES", 3)
+M3U8_REQUEST_TIMEOUT = _env_int("M3U8_REQUEST_TIMEOUT", 30)
+M3U8_MAX_CONCURRENT_TASKS = _env_int("M3U8_MAX_CONCURRENT_TASKS", 2)

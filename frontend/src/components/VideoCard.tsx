@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { motion } from "motion/react"
-import { Download, ExternalLink, Play, UserRound } from "lucide-react"
+import { Download, ExternalLink, Images, Play, UserRound } from "lucide-react"
 
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
@@ -35,6 +35,11 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
   }, [video.title])
 
   const selectable = !video.downloaded
+  const images = video.images ?? []
+  const isImagePost = video.media_type === "images" || images.length > 0
+  const imageCount = images.length
+  const hasLive = isImagePost && images.some((img) => img.is_live)
+  const previewLabel = isImagePost ? (hasLive ? "播放动图" : "预览图片") : "播放视频"
 
   return (
     <motion.div
@@ -65,10 +70,16 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
         ) : (
           <div className="absolute inset-0" />
         )}
-        {video.duration && (
+        {isImagePost ? (
           <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-px text-[10px] text-white">
-            {video.duration}
+            {imageCount > 1 ? `${imageCount}张` : hasLive ? "动图" : "图片"}
           </span>
+        ) : (
+          video.duration && (
+            <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-px text-[10px] text-white">
+              {video.duration}
+            </span>
+          )
         )}
         <div className="absolute top-1 left-1 z-10 flex items-center gap-1">
           {!video.downloaded && (
@@ -76,7 +87,7 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
               checked={selected}
               onClick={(e) => e.stopPropagation()}
               onCheckedChange={() => onToggle()}
-              className="size-[18px] shrink-0 rounded-[5px] border-2 border-white/40 bg-success/15 backdrop-blur"
+              className="size-5 shrink-0 rounded-[5px] border-2 border-white/40 bg-success/15 backdrop-blur sm:size-[18px]"
             />
           )}
           {video.download_time && (
@@ -107,13 +118,19 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
         <Button
           variant="ghost"
           size="icon"
+          title={previewLabel}
+          aria-label={previewLabel}
           onClick={(e) => {
             e.stopPropagation()
             onPreview()
           }}
-          className="absolute top-1/2 left-1/2 z-10 size-12 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 hover:bg-primary hover:text-primary-foreground"
+          className="absolute top-1/2 left-1/2 z-10 size-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 text-white opacity-80 backdrop-blur transition-opacity hover:bg-primary hover:text-primary-foreground sm:size-12 md:opacity-0 md:group-hover:opacity-100"
         >
-          <Play className="size-6 pl-0.5" />
+          {isImagePost && !(hasLive && imageCount === 1) ? (
+            <Images className="size-5 sm:size-6" />
+          ) : (
+            <Play className="size-5 pl-0.5 sm:size-6" />
+          )}
         </Button>
       </div>
       <div className="px-1.5 py-1">
@@ -172,30 +189,30 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
               asChild
               variant="outline"
               size="sm"
-              className="h-8 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-primary"
+              className="h-9 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-primary sm:h-8"
             >
               <a
                 href={video.url}
                 target="_blank"
                 rel="noreferrer"
-                title="查看原视频"
+                title={isImagePost ? "查看原作品" : "查看原视频"}
                 onClick={(e) => e.stopPropagation()}
               >
                 <ExternalLink className="size-3.5 shrink-0" />
-                <span className="truncate">原视频</span>
+                <span className="truncate">{isImagePost ? "原作品" : "原视频"}</span>
               </a>
             </Button>
           )}
           <Button
             variant="success"
             size="sm"
-            title="下载该视频"
+            title={isImagePost ? "下载该作品" : "下载该视频"}
             disabled={video.downloaded}
             onClick={(e) => {
               e.stopPropagation()
               if (!video.downloaded) onDownload()
             }}
-            className="h-8 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs"
+            className="h-9 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs sm:h-8"
           >
             <Download className="size-3.5 shrink-0" />
             <span className="truncate">{video.downloaded ? "已下载" : "下载"}</span>

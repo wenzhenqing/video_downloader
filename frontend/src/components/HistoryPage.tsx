@@ -7,9 +7,11 @@ import {
   RefreshCw,
   Play,
   ChevronDown,
+  Images,
 } from "lucide-react"
 
 import { HeaderSlot } from "@/components/HeaderSlot"
+import { MediaGallery, type GalleryItem } from "@/components/MediaGallery"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -21,6 +23,7 @@ import {
 } from "@/components/ui/dialog"
 
 import { api } from "@/lib/api"
+import { useViewportSize } from "@/hooks/use-viewport-size"
 import { cn } from "@/lib/utils"
 
 interface HistoryItem {
@@ -29,6 +32,8 @@ interface HistoryItem {
   url: string
   author_nickname?: string
   local_path: string
+  local_paths?: string[]
+  media_type?: string
   download_time: string
   file_size: number
 }
@@ -55,9 +60,26 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
   const [loading, setLoading] = useState(false)
   const [playing, setPlaying] = useState<HistoryItem | null>(null)
   const loadingRef = useRef(false)
+  const { width: viewportWidth, height: viewportHeight } = useViewportSize()
+  // 宽高均使用页面首次加载时记录的视口尺寸计算，加载后固定不再变化
+  const previewWidth = Math.min(Math.round(viewportWidth * 0.92), 420)
+  const previewHeight = Math.max(0, viewportHeight - 24)
+  const previewMediaMaxHeight = Math.max(0, Math.round(viewportHeight * 0.72))
 
   const hasMore = visibleCount < history.length
   const visibleItems = history.slice(0, visibleCount)
+  const playingPaths = playing ? (playing.local_paths?.length ? playing.local_paths : [playing.local_path]) : []
+  const playingItems: GalleryItem[] = playing
+    ? playingPaths.map((path, index) => {
+        const isVideo = /\.(mp4|mov|m4v|webm)(?:$|\?)/i.test(path)
+        const src = `/api/play/${encodeURIComponent(playing.id)}?index=${index}`
+        return {
+          src,
+          kind: isVideo ? "video" : "image",
+          thumbnail: isVideo ? undefined : src,
+        }
+      })
+    : []
 
   const loadHistory = useCallback(async () => {
     if (loadingRef.current) return
@@ -132,7 +154,7 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
       {active && (
         <HeaderSlot>
           <div className="flex w-full min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <h2 className="shrink-0 text-base font-semibold">获取记录</h2>
               {history.length > 0 && (
                 <span className="shrink-0 text-xs text-muted-foreground">
@@ -147,7 +169,7 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
                 aria-label="刷新"
                 onClick={loadHistory}
                 disabled={loading}
-                className="shrink-0"
+                className="size-8 shrink-0 sm:size-7"
               >
                 <RefreshCw className={cn("size-4", loading && "animate-spin")} />
               </Button>
@@ -156,7 +178,7 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
               variant="destructive"
               size="sm"
               onClick={handleClear}
-              className="shrink-0"
+              className="h-9 shrink-0 px-2.5 sm:h-8"
             >
               <Trash2 className="size-4" />
               清除记录
@@ -165,19 +187,19 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
         </HeaderSlot>
       )}
 
-      <div className="px-5 pt-4">
+      <div className="px-3 pt-4 sm:px-5">
       {loading && history.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
           <RefreshCw className="size-4 animate-spin" />
           加载中...
         </div>
       ) : history.length === 0 ? (
-        <div className="flex flex-col items-center px-5 py-16 text-center">
+        <div className="flex flex-col items-center px-2 py-16 text-center sm:px-5">
           <div className="mb-3 opacity-30">
             <History className="size-12" />
           </div>
-          <h2 className="mb-2 text-lg font-medium text-muted-foreground">暂无下载记录</h2>
-          <p className="text-sm text-muted-foreground/70">下载视频后，记录会显示在这里</p>
+          <h2 className="mb-2 text-base font-medium text-muted-foreground sm:text-lg">暂无下载记录</h2>
+          <p className="text-xs text-muted-foreground/70 sm:text-sm">下载作品后，记录会显示在这里</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -196,10 +218,14 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
                 setPlaying(item)
               }
             }}
-            className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:border-primary/40 hover:bg-accent/50"
+            className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 transition-colors hover:border-primary/40 hover:bg-accent/50 sm:gap-3 sm:p-3"
           >
             <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-              <Play className="size-4 fill-current" />
+              {item.media_type === "images" ? (
+                <Images className="size-4" />
+              ) : (
+                <Play className="size-4 fill-current" />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               {item.author_nickname && (
@@ -233,8 +259,9 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
                 target="_blank"
                 rel="noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="text-muted-foreground transition-colors hover:text-primary"
-                title="查看原视频"
+                className="flex size-8 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-primary"
+                title="查看原作品"
+                aria-label="查看原作品"
               >
                 <ExternalLink className="size-4" />
               </a>
@@ -276,19 +303,30 @@ export function HistoryPage({ active, onToast, onAuthorClick }: HistoryPageProps
           if (!open) setPlaying(null)
         }}
       >
-        <DialogContent className="flex max-h-[calc(100dvh-24px)] w-[min(92vw,420px)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-black p-0 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 sm:max-w-none [&_[data-slot=dialog-close]]:top-2.5 [&_[data-slot=dialog-close]]:right-2.5 [&_[data-slot=dialog-close]]:z-10 [&_[data-slot=dialog-close]]:bg-black/50 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:backdrop-blur-sm [&_[data-slot=dialog-close]]:hover:bg-white/20 [&_[data-slot=dialog-close]]:hover:text-white">
+        <DialogContent style={{ width: previewWidth, height: previewHeight }} className="flex max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-black p-0 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 sm:max-w-none [&_[data-slot=dialog-close]]:top-2.5 [&_[data-slot=dialog-close]]:right-2.5 [&_[data-slot=dialog-close]]:z-10 [&_[data-slot=dialog-close]]:bg-black/50 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:backdrop-blur-sm [&_[data-slot=dialog-close]]:hover:bg-white/20 [&_[data-slot=dialog-close]]:hover:text-white">
           {playing && (
             <>
-              <video
-                key={playing.id}
-                src={`/api/play/${encodeURIComponent(playing.id)}`}
-                controls
-                autoPlay
-                playsInline
-                preload="metadata"
-                onError={() => onToast("播放失败，本地视频文件可能已被移动或删除", "error")}
-                className="block max-h-[72dvh] min-h-[180px] w-full bg-black object-contain"
-              />
+              {playing.media_type === "images" ? (
+                <MediaGallery
+                  key={playing.id}
+                  items={playingItems}
+                  className="min-h-0 flex-1"
+                  mediaClassName="max-h-full min-h-[120px]"
+                  mediaStyle={{ maxHeight: previewMediaMaxHeight }}
+                  onError={() => onToast("加载失败，本地文件可能已被移动或删除", "error")}
+                />
+              ) : (
+                <video
+                  key={playing.id}
+                  src={`/api/play/${encodeURIComponent(playing.id)}`}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  onError={() => onToast("播放失败，本地视频文件可能已被移动或删除", "error")}
+                  className="block min-h-0 w-full flex-1 bg-black object-contain"
+                />
+              )}
               <DialogHeader className="shrink-0 gap-1 px-3 py-2.5">
                 <DialogTitle className="line-clamp-2 text-xs leading-snug font-medium text-white">
                   {playing.title || "无标题"}

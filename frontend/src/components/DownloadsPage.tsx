@@ -53,7 +53,7 @@ export function DownloadsPage({ active, tasks, onRefresh }: DownloadsPageProps) 
               aria-label="刷新"
               onClick={handleRefresh}
               disabled={refreshing || total === 0}
-              className="shrink-0"
+              className="size-8 shrink-0 sm:size-7"
             >
               <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
             </Button>
@@ -70,17 +70,17 @@ export function DownloadsPage({ active, tasks, onRefresh }: DownloadsPageProps) 
       )}
 
       {total === 0 ? (
-        <div className="flex flex-col items-center px-5 py-16 text-center">
+        <div className="flex flex-col items-center px-3 py-16 text-center sm:px-5">
           <div className="mb-3 opacity-30">
             <ArrowDownToLine className="size-12" />
           </div>
-          <h2 className="mb-2 text-lg font-medium text-muted-foreground">暂无下载任务</h2>
-          <p className="text-sm text-muted-foreground/70">
+          <h2 className="mb-2 text-base font-medium text-muted-foreground sm:text-lg">暂无下载任务</h2>
+          <p className="text-xs text-muted-foreground/70 sm:text-sm">
             开始下载后，正在下载的视频会显示在这里
           </p>
         </div>
       ) : (
-        <div className="flex flex-col gap-2 px-5 pt-4">
+        <div className="flex flex-col gap-2 px-3 pt-4 sm:px-5">
         {taskList.map((task) => {
           const isCompleted = task.status === "completed"
           const isError = task.status === "error"
@@ -88,7 +88,7 @@ export function DownloadsPage({ active, tasks, onRefresh }: DownloadsPageProps) 
           return (
             <div
               key={task.task_id}
-              className="flex items-center gap-3 rounded-lg border border-border bg-card p-3"
+              className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 sm:gap-3 sm:p-3"
             >
               {task.video.thumbnail ? (
                 <img

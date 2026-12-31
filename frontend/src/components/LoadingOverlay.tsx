@@ -22,10 +22,10 @@ export function LoadingOverlay({ open, text, onCancel }: LoadingOverlayProps) {
           <motion.div
             initial={{ scale: 0.95 }}
             animate={{ scale: 1 }}
-            className="rounded-2xl border border-border bg-popover px-12 py-8 text-center"
+            className="mx-4 rounded-2xl border border-border bg-popover px-8 py-6 text-center sm:px-12 sm:py-8"
           >
             <Loader2 className="mx-auto mb-4 size-10 animate-spin text-primary" />
-            <p className="text-sm text-muted-foreground">{text}</p>
+            <p className="max-w-[16rem] text-sm text-muted-foreground">{text}</p>
             {onCancel && (
               <Button
                 type="button"

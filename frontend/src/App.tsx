@@ -8,6 +8,7 @@ import { FetchPage } from "@/components/FetchPage"
 import { FavoritesPage } from "@/components/FavoritesPage"
 import { HistoryPage } from "@/components/HistoryPage"
 import { SettingsPage } from "@/components/SettingsPage"
+import { UrlDownloadPage } from "@/components/UrlDownloadPage"
 import { LikesPage } from "@/components/LikesPage"
 import { FollowingPage } from "@/components/FollowingPage"
 import { DownloadPanel } from "@/components/DownloadPanel"
@@ -37,6 +38,7 @@ const MENU_KEYS: MenuKey[] = [
   "settings",
   "likes",
   "following",
+  "link",
 ]
 
 const ACTIVE_MENU_STORAGE_KEY = "active-menu"
@@ -112,6 +114,14 @@ export default function App() {
   const [hasMore, setHasMore] = useState(false)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [fetchingAll, setFetchingAll] = useState(false)
+  // 获取全部中途取消/失败后保留断点，按钮显示「继续获取」
+  const [fetchAllPaused, setFetchAllPaused] = useState(false)
+  const fetchAllResumeRef = useRef<{
+    url: string
+    cursor: number
+    seen: Set<string>
+    collected: Video[]
+  } | null>(null)
   const fetchAllCancelRef = useRef(false)
   // 每次开始获取新用户作品时递增，用于丢弃上一个用户尚未返回的旧请求结果
   const fetchTokenRef = useRef(0)
@@ -134,6 +144,7 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false)
   const [loggingIn, setLoggingIn] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
+  const [isAndroid, setIsAndroid] = useState(false)
   const loginCancelledRef = useRef(false)
   const loginAttemptRef = useRef(0)
 
@@ -158,6 +169,8 @@ export default function App() {
   const handleCacheCleared = useCallback(() => {
     setDownloadedMap({})
     setVideos([])
+    fetchAllResumeRef.current = null
+    setFetchAllPaused(false)
     setSelectedIds(new Set())
     setCurrentUrl("")
     setCurrentCursor(0)
@@ -196,6 +209,16 @@ export default function App() {
   useEffect(() => {
     checkAuth()
   }, [checkAuth])
+
+  // 识别运行平台：Android 端才显示“粘贴 Cookie 导入”兜底入口
+  useEffect(() => {
+    api
+      .getPlatform()
+      .then((data) => setIsAndroid(data.platform === "android"))
+      .catch(() => {
+        /* ignore */
+      })
+  }, [])
 
   // 登录成功后将网页标题与图标改为用户昵称和头像
   useEffect(() => {
@@ -263,6 +286,41 @@ export default function App() {
     }
   }
 
+  // 关闭登录弹窗（切换用户时点「取消」）：作废进行中的登录尝试并通知后端停止扫码
+  async function handleDismissLogin() {
+    loginCancelledRef.current = true
+    loginAttemptRef.current += 1
+    setLoggingIn(false)
+    setLoginOpen(false)
+    try {
+      await api.cancelLogin()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 粘贴 Cookie 导入（Android 端兜底登录）：成功后刷新登录态，失败由弹窗展示原因
+  async function handleImportCookies(cookieText: string) {
+    try {
+      const data = await api.importCookies(cookieText)
+      if (data.success) {
+        showToast(data.message || "Cookie 导入成功！", "success")
+        await checkAuth()
+      }
+      return { success: data.success, message: data.message || "" }
+    } catch {
+      return { success: false, message: "导入请求失败，请重试" }
+    }
+  }
+
+  async function handleReadClipboard() {
+    try {
+      return await api.readClipboard()
+    } catch {
+      return { success: false, message: "读取剪贴板失败" }
+    }
+  }
+
   // ===== 退出登录 / 切换用户 =====
   async function handleLogout() {
     if (loggingOut) return
@@ -273,6 +331,8 @@ export default function App() {
         showToast("已退出登录", "success")
         fetchTokenRef.current += 1
         fetchAllCancelRef.current = true
+        fetchAllResumeRef.current = null
+        setFetchAllPaused(false)
         setUser(null)
         setLoggedIn(false)
         setFavorites([])
@@ -309,6 +369,8 @@ export default function App() {
       const token = cursor === 0 ? ++fetchTokenRef.current : fetchTokenRef.current
       if (cursor === 0) {
         fetchAllCancelRef.current = true
+        fetchAllResumeRef.current = null
+        setFetchAllPaused(false)
         setVideos([])
         setSelectedIds(new Set())
         setCurrentUrl("")
@@ -334,6 +396,14 @@ export default function App() {
             setCurrentUrl(fetchUrl)
           } else {
             setVideos((prev) => [...prev, ...data.videos!])
+            // 暂停期间滚动加载了更多：同步进断点，保证继续获取时不丢数据
+            if (fetchAllResumeRef.current) {
+              const r = fetchAllResumeRef.current
+              const fresh = data.videos.filter((v) => !r.seen.has(v.id))
+              fresh.forEach((v) => r.seen.add(v.id))
+              r.collected = [...r.collected, ...fresh]
+              r.cursor = data.cursor || 0
+            }
           }
           setCurrentCursor(data.cursor || 0)
           setHasMore(data.has_more || false)
@@ -386,24 +456,39 @@ export default function App() {
     }
     if (fetchMode === "single" || fetchingAll) return
 
+    // 同一链接上次中断过：保留已获取的作品，从断点继续
+    const resume =
+      fetchAllPaused && fetchAllResumeRef.current?.url === targetUrl
+        ? fetchAllResumeRef.current
+        : null
+
     // 新的一次「获取全部」：作废旧请求并清空上一个用户的作品
     const token = ++fetchTokenRef.current
     fetchAllCancelRef.current = false
-    setVideos([])
-    setSelectedIds(new Set())
-    setCurrentUrl("")
-    setCurrentCursor(0)
-    setHasMore(false)
+    setFetchAllPaused(false)
+    if (!resume) {
+      fetchAllResumeRef.current = null
+      setVideos([])
+      setSelectedIds(new Set())
+      setCurrentUrl("")
+      setCurrentCursor(0)
+      setHasMore(false)
+    }
     setFetchingAll(true)
     setLoading(true)
     setLoadingText("正在获取全部作品，请稍候...")
+    let cursor = resume ? resume.cursor : 0
+    let collected: Video[] = resume ? resume.collected : []
+    const seen = resume ? resume.seen : new Set<string>()
     try {
-      let cursor = 0
-      let collected: Video[] = []
-      const seen = new Set<string>()
       let more = true
       let failedMessage = ""
       let cancelled = false
+      if (resume) {
+        setVideos(collected)
+        setCurrentUrl(targetUrl)
+        setLoadingText(`正在继续获取，已获取 ${collected.length} 个...`)
+      }
       while (more && !fetchAllCancelRef.current && token === fetchTokenRef.current) {
         const data = await api.fetchVideos(targetUrl, cursor, "user")
         if (fetchAllCancelRef.current || token !== fetchTokenRef.current) {
@@ -418,7 +503,7 @@ export default function App() {
         fresh.forEach((v) => seen.add(v.id))
         collected = [...collected, ...fresh]
         if (collected.length > 0) setVideos(collected)
-        if (cursor === 0) {
+        if (cursor === 0 && !resume) {
           setVideos(collected)
           setCurrentUrl(targetUrl)
           setSelectedIds(new Set())
@@ -440,16 +525,30 @@ export default function App() {
       if (token !== fetchTokenRef.current) {
         // 已切换到其他用户的获取，静默结束，不覆盖新结果
       } else if (cancelled || fetchAllCancelRef.current) {
+        // 保存断点：已获取的作品和游标都保留，按钮变为「继续获取」
+        fetchAllResumeRef.current = { url: targetUrl, cursor, seen, collected }
+        setFetchAllPaused(true)
         showToast(`已取消获取，当前共加载 ${collected.length} 个作品`)
-      } else if (failedMessage && collected.length === 0) {
-        showToast(failedMessage, "error")
       } else if (failedMessage) {
-        showToast(`已获取 ${collected.length} 个作品，后续获取失败：${failedMessage}`, "error")
+        // 失败也保留断点，可点击继续获取
+        fetchAllResumeRef.current = { url: targetUrl, cursor, seen, collected }
+        setFetchAllPaused(true)
+        if (collected.length === 0) {
+          showToast(failedMessage, "error")
+        } else {
+          showToast(`已获取 ${collected.length} 个作品，后续获取失败：${failedMessage}`, "error")
+        }
       } else {
+        fetchAllResumeRef.current = null
+        setFetchAllPaused(false)
         showToast(`已获取全部 ${collected.length} 个作品`, "success")
       }
     } catch {
-      if (token === fetchTokenRef.current) showToast("网络请求失败", "error")
+      if (token === fetchTokenRef.current) {
+        fetchAllResumeRef.current = { url: targetUrl, cursor, seen, collected }
+        setFetchAllPaused(true)
+        showToast("网络请求失败", "error")
+      }
     } finally {
       if (token === fetchTokenRef.current) {
         fetchAllCancelRef.current = false
@@ -469,6 +568,8 @@ export default function App() {
     // 切换识别模式时清空上一模式的结果，并作废旧请求
     fetchTokenRef.current += 1
     fetchAllCancelRef.current = true
+    fetchAllResumeRef.current = null
+    setFetchAllPaused(false)
     setVideos([])
     setSelectedIds(new Set())
     setCurrentUrl("")
@@ -480,6 +581,8 @@ export default function App() {
   function clearVideos() {
     fetchTokenRef.current += 1
     fetchAllCancelRef.current = true
+    fetchAllResumeRef.current = null
+    setFetchAllPaused(false)
     setVideos([])
     setSelectedIds(new Set())
     setCurrentUrl("")
@@ -762,7 +865,7 @@ export default function App() {
             slotRef={setHeaderSlot}
           />
 
-          <main className="min-w-0 flex-1 pb-10">
+          <main className="min-w-0 flex-1 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
             <HeaderSlotProvider value={headerSlot}>
             {/* 各页面保持挂载以缓存数据与状态，非当前页面仅隐藏 */}
             <div key={cacheVersion}>
@@ -777,7 +880,8 @@ export default function App() {
                   onFetch={fetchVideos}
                   onFetchAll={fetchAllVideos}
                   fetchingAll={fetchingAll}
-                  showFetchAll={hasMore || fetchingAll}
+                  showFetchAll={hasMore || fetchingAll || fetchAllPaused}
+                  fetchAllPaused={fetchAllPaused}
                   onSelectAll={selectAll}
                   onSelectUndownloaded={selectUndownloaded}
                   onDeselectAll={deselectAll}
@@ -854,7 +958,7 @@ export default function App() {
             )}
 
             {visitedMenus.has("settings") && (
-              <div className={activeMenu === "settings" ? "pt-5" : "hidden"}>
+              <div className={activeMenu === "settings" ? "pt-4 sm:pt-5" : "hidden"}>
                 <SettingsPage
                   user={user}
                   loggingOut={loggingOut}
@@ -862,6 +966,16 @@ export default function App() {
                   onLogout={handleLogout}
                   onSwitchUser={handleSwitchUser}
                   onCacheCleared={handleCacheCleared}
+                />
+              </div>
+            )}
+
+            {visitedMenus.has("link") && (
+              <div className={activeMenu === "link" ? undefined : "hidden"}>
+                <UrlDownloadPage
+                  active={activeMenu === "link"}
+                  onToast={showToast}
+                  onOpenDownloads={openDownloads}
                 />
               </div>
             )}
@@ -897,8 +1011,13 @@ export default function App() {
         open={loginOpen}
         loading={loggingIn}
         checking={authChecking}
+        canDismiss={loggedIn}
+        canImportCookie={isAndroid}
         onAutoLogin={handleAutoLogin}
         onCancel={handleCancelLogin}
+        onDismiss={handleDismissLogin}
+        onImportCookie={handleImportCookies}
+        onReadClipboard={isAndroid ? handleReadClipboard : undefined}
       />
 
       <Toaster timeout={3000} />

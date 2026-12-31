@@ -1,0 +1,56 @@
+{
+  "name": "douyin-downloader-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "抖音短视频下载工具 - Electron 桌面版",
+  "author": "wen",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win --dir"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.wen.douyin-downloader",
+    "productName": "DouyinDownloader",
+    "artifactName": "DouyinDownloader-Setup-${version}.${ext}",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/backend/app.dist",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "icon": "electron/app-icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "抖音视频下载器"
+    }
+  }
+}

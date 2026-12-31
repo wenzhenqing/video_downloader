@@ -2,10 +2,66 @@
 
 import json
 import logging
+import re
 
 from config import COOKIE_FILE
 
 logger = logging.getLogger(__name__)
+
+# 合法的 Cookie 名称字符（RFC 6265 token），用于过滤从浏览器误复制的其他请求头
+_COOKIE_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+
+
+def parse_cookie_string(cookie_text):
+    """解析用户粘贴的 Cookie 文本为 [{name, value}, ...]。
+
+    兼容：
+    - 标准请求头 Cookie 串：`a=1; b=2`
+    - 带 `Cookie:` 前缀 / 多行粘贴
+    - JSON 数组：`[{"name": "a", "value": "1"}, ...]`
+    """
+    if not cookie_text or not isinstance(cookie_text, str):
+        return []
+    text = cookie_text.strip().lstrip("\ufeff").strip()
+    if not text:
+        return []
+
+    # 先尝试 JSON 数组（浏览器扩展或导出文件格式）
+    if text.startswith("["):
+        try:
+            items = json.loads(text)
+            if isinstance(items, list):
+                parsed = {}
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name", "")).strip()
+                    value = str(item.get("value", ""))
+                    if name and _COOKIE_NAME_RE.match(name):
+                        parsed[name] = value
+                if parsed:
+                    return [{"name": k, "value": v} for k, v in parsed.items()]
+        except Exception:
+            pass
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if lines and lines[0].lower().startswith("cookie:"):
+        lines[0] = lines[0][len("cookie:"):].strip()
+
+    parsed = {}
+    for chunk in ";".join(lines).split(";"):
+        chunk = chunk.strip()
+        if not chunk or "=" not in chunk:
+            continue
+        name, value = chunk.split("=", 1)
+        name = name.strip()
+        value = value.strip()
+        if not name or not _COOKIE_NAME_RE.match(name):
+            continue
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            value = value[1:-1]
+        parsed[name] = value
+    return [{"name": k, "value": v} for k, v in parsed.items()]
 
 
 def save_cookies(cookies):

@@ -18,7 +18,7 @@ export function Toolbar({ url, onUrlChange, onFetch }: ToolbarProps) {
   }, [url])
 
   return (
-    <div className="flex w-full max-w-[560px] flex-wrap items-center justify-center gap-2">
+    <div className="flex w-full max-w-[560px] flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-center">
       <Input
         value={value}
         onChange={(e) => {
@@ -31,7 +31,7 @@ export function Toolbar({ url, onUrlChange, onFetch }: ToolbarProps) {
         placeholder="粘贴抖音博主主页链接或视频链接"
         className="h-10 w-full text-[13px] sm:w-[400px]"
       />
-      <Button size="sm" onClick={onFetch} className="h-10 px-4">
+      <Button size="sm" onClick={onFetch} className="h-10 w-full px-4 sm:w-auto">
         <Search className="size-4" />
         获取作品
       </Button>

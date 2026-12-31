@@ -60,11 +60,14 @@ export function VideoFeed({
   const [fetchingAll, setFetchingAll] = useState(false)
   const [allProgress, setAllProgress] = useState({ loaded: 0, total: 0 })
   const [allDone, setAllDone] = useState(false)
+  // 中途取消/失败后保留进度，按钮显示「继续获取」并从断点续拉
+  const [allPaused, setAllPaused] = useState(false)
   const loaded = useRef(false)
   const loadingRef = useRef(false)
   const cursorRef = useRef(0)
   const fetchingAllRef = useRef(false)
   const cancelAllRef = useRef(false)
+  const allSeenRef = useRef<Set<string>>(new Set())
 
   const load = useCallback(
     async (reset: boolean) => {
@@ -74,7 +77,16 @@ export function VideoFeed({
       try {
         const data = await fetchPage(reset ? 0 : cursorRef.current, 18)
         if (data.success && data.videos) {
-          setVideos((prev) => (reset ? data.videos! : [...prev, ...data.videos!]))
+          if (reset) {
+            allSeenRef.current = new Set(data.videos.map((v) => v.id))
+            setAllPaused(false)
+            setAllDone(false)
+            setVideos(data.videos)
+          } else {
+            const fresh = data.videos.filter((v) => !allSeenRef.current.has(v.id))
+            fresh.forEach((v) => allSeenRef.current.add(v.id))
+            if (fresh.length > 0) setVideos((prev) => [...prev, ...fresh])
+          }
           cursorRef.current = data.cursor || 0
           setHasMore(data.has_more || false)
           if (data.total) setTotal(data.total)
@@ -147,6 +159,9 @@ export function VideoFeed({
     if (fetchingAllRef.current) return
     setSelectedIds(new Set())
     setAllDone(false)
+    setAllPaused(false)
+    setAllProgress({ loaded: 0, total: 0 })
+    cursorRef.current = 0
     load(true)
   }
 
@@ -155,27 +170,39 @@ export function VideoFeed({
       cancelAllRef.current = true
       return
     }
+    // 上次中断过且未全部获取完：保留已加载数据，从断点继续
+    const resuming = allPaused && !allDone
     fetchingAllRef.current = true
     cancelAllRef.current = false
     setFetchingAll(true)
     setAllDone(false)
+    setAllPaused(false)
     setLoading(true)
-    setSelectedIds(new Set())
-    setVideos([])
-    setAllProgress({ loaded: 0, total })
+    if (!resuming) {
+      setSelectedIds(new Set())
+      setVideos([])
+      setAllProgress({ loaded: 0, total })
+      allSeenRef.current = new Set()
+      cursorRef.current = 0
+    }
 
-    let cursor = 0
+    let cursor = resuming ? cursorRef.current : 0
     let more = true
     let guard = 0
     let finalTotal = 0
-    let firstBatch = true
-    const seen = new Set<string>()
+    let firstBatch = !resuming
+    let failed = false
+    const seen = allSeenRef.current
+    if (resuming) {
+      setAllProgress({ loaded: seen.size, total: total || 0 })
+    }
 
     try {
       while (more && !cancelAllRef.current && guard < 1000) {
         guard++
         const data = await fetchPage(cursor, allPageSize)
         if (!data.success || !data.videos) {
+          failed = true
           onToast(data.message || errorText, "error")
           break
         }
@@ -197,12 +224,19 @@ export function VideoFeed({
         setHasMore(more)
       }
       if (cancelAllRef.current) {
+        // 取消后保留已获取的数据与游标，下次点击可继续获取
+        setAllPaused(true)
         onToast(`已停止获取，当前共 ${seen.size} 个视频`)
+      } else if (failed) {
+        // 获取失败也保留断点，允许继续获取
+        setAllPaused(true)
       } else {
+        setAllPaused(false)
         setAllDone(true)
         onToast(`已获取全部 ${seen.size} 个视频`, "success")
       }
     } catch {
+      setAllPaused(true)
       onToast("网络请求失败", "error")
     } finally {
       fetchingAllRef.current = false
@@ -216,8 +250,8 @@ export function VideoFeed({
     <div>
       {active && (
         <HeaderSlot>
-          <div className="flex w-full min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex w-max min-w-full items-center justify-between gap-2 md:w-full">
+            <div className="flex shrink-0 items-center gap-2">
               <h2 className="shrink-0 text-base font-semibold">{title}</h2>
               <Button
                 type="button"
@@ -241,13 +275,20 @@ export function VideoFeed({
               <FetchAllButton
                 fetching={fetchingAll}
                 done={allDone}
+                resumable={allPaused}
                 progressText={
                   allProgress.total
                     ? `(${allProgress.loaded}/${allProgress.total})`
                     : `(${allProgress.loaded})`
                 }
                 onClick={fetchAll}
-                title={fetchingAll ? "点击停止获取全部" : "自动翻页获取全部视频"}
+                title={
+                  fetchingAll
+                    ? "点击停止获取全部"
+                    : allPaused
+                      ? "从上次中断处继续获取，已获取的数据会保留"
+                      : "自动翻页获取全部视频"
+                }
               />
             </div>
             {selectedIds.size > 0 && (
@@ -256,7 +297,7 @@ export function VideoFeed({
                 variant="success"
                 onClick={downloadSelected}
                 disabled={fetchingAll}
-                className="shrink-0"
+                className="hidden shrink-0 md:inline-flex"
               >
                 <Download className="size-4" />
                 下载选中 ({selectedIds.size})
@@ -266,19 +307,35 @@ export function VideoFeed({
         </HeaderSlot>
       )}
 
+      {/* 移动端：选中后在底部悬浮展示下载按钮 */}
+      {selectedIds.size > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
+          <Button
+            size="lg"
+            variant="success"
+            onClick={downloadSelected}
+            disabled={fetchingAll}
+            className="pointer-events-auto h-11 w-full max-w-xs gap-1.5 rounded-full text-sm shadow-lg shadow-black/30"
+          >
+            <Download className="size-4" />
+            下载选中 ({selectedIds.size})
+          </Button>
+        </div>
+      )}
+
       {videos.length === 0 && loading ? (
-        <div className="flex flex-col items-center px-5 py-16 text-center text-muted-foreground">
+        <div className="flex flex-col items-center px-3 py-16 text-center text-muted-foreground sm:px-5">
           <Loader2 className="mb-3 size-8 animate-spin text-primary" />
           <p className="text-sm">{loadingText}</p>
         </div>
       ) : videos.length === 0 ? (
-        <div className="flex flex-col items-center px-5 py-16 text-center">
+        <div className="flex flex-col items-center px-3 py-16 text-center sm:px-5">
           <div className="mb-3 opacity-30">{emptyIcon}</div>
-          <h2 className="mb-2 text-lg font-medium text-muted-foreground">{emptyTitle}</h2>
-          <p className="text-sm text-muted-foreground/70">{emptyText}</p>
+          <h2 className="mb-2 text-base font-medium text-muted-foreground sm:text-lg">{emptyTitle}</h2>
+          <p className="text-xs text-muted-foreground/70 sm:text-sm">{emptyText}</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-1.5 px-5 pt-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-1.5 px-3 pt-4 sm:grid-cols-3 sm:px-5 md:grid-cols-4 lg:grid-cols-5">
           {videos.map((raw) => {
             const video =
               !raw.downloaded && downloadedMap[raw.id]

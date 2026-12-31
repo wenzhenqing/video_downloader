@@ -49,9 +49,9 @@ export function DownloadPanel({ open, tasks, onClose, onGoToDownloads }: Downloa
     >
       <DialogContent
         showOverlay={false}
-        className="fixed top-auto right-6 bottom-6 left-auto z-400 flex w-[380px] max-w-[calc(100vw-3rem)] translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-[0_8px_40px_rgba(0,0,0,0.5)] sm:max-w-[380px]"
+        className="fixed top-auto right-3 bottom-3 left-3 z-400 flex max-h-[calc(100dvh-1.5rem)] w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-[0_8px_40px_rgba(0,0,0,0.5)] sm:right-6 sm:bottom-6 sm:left-auto sm:w-[380px] sm:max-w-[calc(100vw-3rem)]"
       >
-        <DialogHeader className="gap-0 border-b border-border/60 px-5 py-4 pr-12">
+        <DialogHeader className="shrink-0 gap-0 border-b border-border/60 px-4 py-3.5 pr-12 sm:px-5 sm:py-4">
           <div className="flex items-center justify-between gap-2">
             <DialogTitle className="flex items-center gap-1.5 text-sm font-semibold">
               <Download className="size-4 text-primary" />
@@ -61,16 +61,16 @@ export function DownloadPanel({ open, tasks, onClose, onGoToDownloads }: Downloa
               type="button"
               onClick={onGoToDownloads}
               title="关闭弹窗并前往下载页"
-              className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-primary"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border/60 bg-secondary/50 px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-primary"
             >
               下载页
-              <ArrowUpRight className="size-3" />
+              <ArrowUpRight className="size-3.5" />
             </button>
           </div>
           <DialogDescription className="sr-only">视频下载任务进度</DialogDescription>
         </DialogHeader>
 
-        <div className="border-b border-border/60 px-5 py-4">
+        <div className="shrink-0 border-b border-border/60 px-4 py-4 sm:px-5">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-semibold">{percent}%</span>
             <span className="text-sm text-muted-foreground">
@@ -81,7 +81,7 @@ export function DownloadPanel({ open, tasks, onClose, onGoToDownloads }: Downloa
           <div className="mt-2 text-xs text-muted-foreground">{statusText}</div>
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto px-5 py-3">
+        <div className="max-h-[min(260px,38dvh)] min-h-0 overflow-y-auto px-4 py-3 sm:px-5">
           {taskList.map((task) => {
             const isCompleted = task.status === "completed"
             const isError = task.status === "error"

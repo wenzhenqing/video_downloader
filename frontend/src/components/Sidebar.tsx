@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Heart,
   History,
+  Link2,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -34,6 +35,7 @@ export type MenuKey =
   | "settings"
   | "likes"
   | "following"
+  | "link"
 
 interface SidebarProps {
   active: MenuKey
@@ -54,11 +56,18 @@ const menuItems: { key: MenuKey; label: string; icon: React.ReactNode }[] = [
   { key: "downloads", label: "下载", icon: <ArrowDownToLine className="size-4" /> },
   { key: "history", label: "获取记录", icon: <History className="size-4" /> },
   { key: "settings", label: "设置", icon: <Settings className="size-4" /> },
+  { key: "link", label: "链接下载", icon: <Link2 className="size-4" /> },
 ]
 
 export function Sidebar({ active, onSelect, user }: SidebarProps) {
-  const { state, toggleSidebar } = useSidebar()
+  const { state, toggleSidebar, isMobile, setOpenMobile } = useSidebar()
   const collapsed = state === "collapsed"
+
+  function handleSelect(key: MenuKey) {
+    onSelect(key)
+    // 移动端抽屉选择后自动收起
+    if (isMobile) setOpenMobile(false)
+  }
 
   return (
     <TooltipProvider delay={200}>
@@ -107,9 +116,9 @@ export function Sidebar({ active, onSelect, user }: SidebarProps) {
                       <SidebarMenuButton
                         isActive={isActive}
                         tooltip={item.label}
-                        onClick={() => onSelect(item.key)}
+                        onClick={() => handleSelect(item.key)}
                         className={cn(
-                          "h-9 gap-2.5 rounded-lg px-2.5 text-[13px] font-medium",
+                          "h-10 gap-2.5 rounded-lg px-2.5 text-sm font-medium md:h-9 md:text-[13px]",
                           isActive &&
                             "data-active:bg-primary data-active:text-primary-foreground data-active:hover:bg-primary/90 data-active:hover:text-primary-foreground"
                         )}
@@ -125,26 +134,39 @@ export function Sidebar({ active, onSelect, user }: SidebarProps) {
           </SidebarGroup>
         </SidebarContent>
 
-        {/* 折叠按钮 */}
-        <SidebarFooter className="border-t border-sidebar-border p-2">
+        {/* 折叠 / 关闭按钮：移动端为关闭抽屉，桌面端为收起侧栏 */}
+        <SidebarFooter className="border-t border-sidebar-border p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
           <SidebarMenu>
-            <SidebarMenuItem className={cn(collapsed ? "self-center" : "self-end")}>
-              <SidebarMenuButton
-                tooltip={collapsed ? "展开菜单" : "收起菜单"}
-                onClick={toggleSidebar}
-                aria-label={collapsed ? "展开菜单" : "收起菜单"}
-                className={cn(
-                  "size-8 justify-center rounded-lg p-0 text-muted-foreground",
-                  collapsed ? "" : "group-data-[collapsible=icon]:mx-auto"
-                )}
-              >
-                {collapsed ? (
-                  <PanelLeftOpen className="size-4" />
-                ) : (
+            {isMobile ? (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  onClick={() => setOpenMobile(false)}
+                  aria-label="收起菜单"
+                  className="h-10 justify-center gap-2 rounded-lg text-[13px] text-muted-foreground"
+                >
                   <PanelLeftClose className="size-4" />
-                )}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+                  <span>收起菜单</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : (
+              <SidebarMenuItem className={cn(collapsed ? "self-center" : "self-end")}>
+                <SidebarMenuButton
+                  tooltip={collapsed ? "展开菜单" : "收起菜单"}
+                  onClick={toggleSidebar}
+                  aria-label={collapsed ? "展开菜单" : "收起菜单"}
+                  className={cn(
+                    "size-8 justify-center rounded-lg p-0 text-muted-foreground",
+                    collapsed ? "" : "group-data-[collapsible=icon]:mx-auto"
+                  )}
+                >
+                  {collapsed ? (
+                    <PanelLeftOpen className="size-4" />
+                  ) : (
+                    <PanelLeftClose className="size-4" />
+                  )}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
           </SidebarMenu>
         </SidebarFooter>
       </SidebarRoot>

@@ -105,7 +105,7 @@ def make_request(url, params=None, extra_headers=None, method="GET", data=None, 
         except json.JSONDecodeError as je:
             logger.error("JSON parse failed - received: {}".format(text[:500]))
             logger.error("JSON error: {}".format(str(je)))
-            raise Exception("API 返回了非 JSON 数据，可能是登录页面或被拦截。请重新扫码登录")
+            raise Exception("API 返回了非 JSON 数据，可能是登录页面或被拦截。请重新登录")
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace") if e.fp else ""
         logger.error("HTTP ERROR {} - {} - {}".format(e.code, url, body[:300]))

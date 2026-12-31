@@ -1,7 +1,28 @@
-import { useEffect, useState } from "react"
-import { FolderOpen, AlertTriangle, Loader2, LogOut, LogIn, UserRoundCog, ExternalLink, RefreshCw, Trash2 } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import {
+  FolderOpen,
+  AlertTriangle,
+  Loader2,
+  LogOut,
+  LogIn,
+  UserRoundCog,
+  ExternalLink,
+  RefreshCw,
+  Trash2,
+  KeyRound,
+  FileJson,
+  Copy,
+  Check,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 import { api } from "@/lib/api"
 import type { UserInfo } from "@/lib/types"
@@ -28,6 +49,13 @@ export function SettingsPage({
   const [permissionError, setPermissionError] = useState<string | null>(null)
   const [clearingCache, setClearingCache] = useState(false)
   const [changingDir, setChangingDir] = useState(false)
+  const [exportingCookie, setExportingCookie] = useState(false)
+  const [exportingJson, setExportingJson] = useState(false)
+  const [cookieDialogOpen, setCookieDialogOpen] = useState(false)
+  const [cookieValue, setCookieValue] = useState("")
+  const [cookieList, setCookieList] = useState<Array<{ name: string; value: string }>>([])
+  const [copied, setCopied] = useState(false)
+  const cookieInputRef = useRef<HTMLTextAreaElement>(null)
 
   function refreshSettings() {
     api.getSettings().then((data) => {
@@ -66,6 +94,91 @@ export function SettingsPage({
     }
   }
 
+  function downloadCookiesJson(cookies: Array<{ name: string; value: string }>) {
+    const blob = new Blob([JSON.stringify(cookies, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "cookies.json"
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  }
+
+  async function handleExportCookie() {
+    if (exportingCookie) return
+    setExportingCookie(true)
+    try {
+      const data = await api.exportCookies()
+      if (!data.success || !data.cookie) {
+        onToast(data.message || "导出 Cookie 失败", "error")
+        return
+      }
+      setCookieValue(data.cookie)
+      setCookieList(data.cookies || [])
+      setCopied(false)
+      setCookieDialogOpen(true)
+    } catch {
+      onToast("导出 Cookie 失败", "error")
+    } finally {
+      setExportingCookie(false)
+    }
+  }
+
+  async function handleExportJson() {
+    if (exportingJson) return
+    setExportingJson(true)
+    try {
+      let list = cookieList
+      if (list.length === 0) {
+        const data = await api.exportCookies()
+        if (!data.success || !data.cookie) {
+          onToast(data.message || "导出 Cookie 失败", "error")
+          return
+        }
+        list = data.cookies || []
+        if (list.length === 0) {
+          list = data.cookie
+            .split(";")
+            .map((chunk) => chunk.trim())
+            .filter((chunk) => chunk.includes("="))
+            .map((chunk) => {
+              const [name, ...rest] = chunk.split("=")
+              return { name: name.trim(), value: rest.join("=").trim() }
+            })
+            .filter((item) => item.name)
+        }
+        setCookieValue(data.cookie)
+        setCookieList(list)
+      }
+      downloadCookiesJson(list)
+      onToast("已导出 cookies.json", "success")
+    } catch {
+      onToast("导出 Cookie 失败", "error")
+    } finally {
+      setExportingJson(false)
+    }
+  }
+
+  async function handleCopyCookie() {
+    const text = cookieValue
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      const el = cookieInputRef.current
+      if (el) {
+        el.focus()
+        el.select()
+        document.execCommand("copy")
+      }
+    }
+    setCopied(true)
+    onToast("Cookie 已复制", "success")
+    window.setTimeout(() => setCopied(false), 2000)
+  }
+
   async function handleClearCache() {
     if (clearingCache) return
     const confirmed = window.confirm(
@@ -89,11 +202,11 @@ export function SettingsPage({
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-5">
-      <h2 className="mb-5 text-base font-semibold">设置</h2>
+    <div className="mx-auto w-full max-w-2xl px-3 sm:px-5">
+      <h2 className="mb-4 text-base font-semibold sm:mb-5">设置</h2>
 
       {/* 账户信息 */}
-      <section className="rounded-xl border border-border bg-card p-5">
+      <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
         <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <UserRoundCog className="size-4 text-primary" />
           账户信息
@@ -131,33 +244,62 @@ export function SettingsPage({
           <div className="text-sm text-muted-foreground">未登录</div>
         )}
 
-        <div className="mt-5 flex items-center gap-2 border-t border-border pt-4">
+        <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4">
           {user ? (
             <>
-              <Button variant="outline" onClick={onSwitchUser} disabled={loggingOut}>
+              <Button
+                variant="outline"
+                onClick={onSwitchUser}
+                disabled={loggingOut}
+                className="max-sm:h-10 max-sm:flex-1"
+              >
                 <RefreshCw className="size-4" />
                 切换用户
               </Button>
               <Button
                 variant="destructive"
-                onClick={onLogout}
+                onClick={() => {
+                  const confirmed = window.confirm(
+                    "确定要退出登录吗？\n\n退出后将删除本地保存的 Cookie，需要重新登录才能使用需要账号的功能。"
+                  )
+                  if (confirmed) onLogout()
+                }}
                 disabled={loggingOut}
+                className="max-sm:h-10 max-sm:flex-1"
               >
                 {loggingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
                 退出登录
               </Button>
             </>
           ) : (
-            <Button onClick={onSwitchUser} disabled={loggingOut}>
+            <Button onClick={onSwitchUser} disabled={loggingOut} className="max-sm:h-10 max-sm:flex-1">
               <LogIn className="size-4" />
               登录抖音
             </Button>
           )}
+          <Button
+            variant="outline"
+            onClick={handleExportCookie}
+            disabled={exportingCookie}
+            className="max-sm:h-10"
+          >
+            {exportingCookie ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
+            导出 Cookie
+          </Button>
+          <Button
+            variant="outline"
+            onClick={handleExportJson}
+            disabled={exportingJson}
+            className="max-sm:h-10"
+          >
+            {exportingJson ? <Loader2 className="size-4 animate-spin" /> : <FileJson className="size-4" />}
+            导出为 JSON
+          </Button>
         </div>
       </section>
 
       {/* 下载目录 */}
-      <section className="mt-4 rounded-xl border border-border bg-card p-5">
+      <section className="mt-4 rounded-xl border border-border bg-card p-4 sm:p-5">
         <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <FolderOpen className="size-4 text-primary" />
           下载目录
@@ -166,7 +308,12 @@ export function SettingsPage({
           当前目录：<strong className="break-all text-foreground">{currentDir}</strong>
         </p>
 
-        <Button variant="outline" onClick={handleChangeDir} disabled={changingDir}>
+        <Button
+          variant="outline"
+          onClick={handleChangeDir}
+          disabled={changingDir}
+          className="max-sm:h-10"
+        >
           {changingDir ? <Loader2 className="size-4 animate-spin" /> : <FolderOpen className="size-4" />}
           切换目录
         </Button>
@@ -188,7 +335,7 @@ export function SettingsPage({
       </section>
 
       {/* 缓存管理 */}
-      <section className="mt-4 rounded-xl border border-border bg-card p-5">
+      <section className="mt-4 rounded-xl border border-border bg-card p-4 sm:p-5">
         <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <Trash2 className="size-4 text-primary" />
           缓存管理
@@ -196,11 +343,60 @@ export function SettingsPage({
         <p className="mt-2 mb-4 text-xs text-muted-foreground">
           清除下载历史记录、已下载标记和页面缓存，不会删除已下载的视频文件、登录状态和收藏。
         </p>
-        <Button variant="destructive" onClick={handleClearCache} disabled={clearingCache}>
+        <Button
+          variant="destructive"
+          onClick={handleClearCache}
+          disabled={clearingCache}
+          className="max-sm:h-10"
+        >
           {clearingCache ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
           清除缓存
         </Button>
       </section>
+
+      <Dialog
+        open={cookieDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setCookieDialogOpen(nextOpen)
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-[560px] gap-0 rounded-2xl p-6">
+          <DialogHeader className="mb-4 gap-1">
+            <DialogTitle className="text-base font-semibold">导出 Cookie</DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              下方为当前登录 Cookie，请妥善保管，不要泄露给他人。
+            </DialogDescription>
+          </DialogHeader>
+          <textarea
+            ref={cookieInputRef}
+            value={cookieValue}
+            readOnly
+            rows={8}
+            spellCheck={false}
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full resize-none rounded-lg border border-border bg-background p-3 font-mono text-[12px] leading-relaxed break-all text-foreground outline-none focus:ring-2 focus:ring-primary/40"
+          />
+          <div className="mt-3 flex gap-2">
+            <Button
+              onClick={handleCopyCookie}
+              disabled={!cookieValue}
+              className="h-10 flex-1 gap-2 rounded-lg text-sm"
+            >
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+              {copied ? "已复制" : "复制 Cookie"}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleExportJson}
+              disabled={exportingJson || cookieList.length === 0}
+              className="h-10 flex-1 gap-2 rounded-lg text-sm"
+            >
+              {exportingJson ? <Loader2 className="size-4 animate-spin" /> : <FileJson className="size-4" />}
+              导出为 JSON
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

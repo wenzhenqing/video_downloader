@@ -15,6 +15,7 @@ interface FetchPageProps {
   onFetchAll: () => void
   fetchingAll: boolean
   showFetchAll: boolean
+  fetchAllPaused: boolean
   onSelectAll: () => void
   onSelectUndownloaded: () => void
   onDeselectAll: () => void
@@ -43,6 +44,7 @@ export function FetchPage({
   onFetchAll,
   fetchingAll,
   showFetchAll,
+  fetchAllPaused,
   onSelectAll,
   onSelectUndownloaded,
   onDeselectAll,
@@ -85,6 +87,7 @@ export function FetchPage({
         authorHomepage={authorHomepage}
         fetchingAll={fetchingAll}
         showFetchAll={showFetchAll}
+        fetchAllPaused={fetchAllPaused}
         singleMode={mode === "single"}
         onFetchAll={onFetchAll}
         onRefresh={onFetch}

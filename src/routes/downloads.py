@@ -23,8 +23,11 @@ async def download(request: Request):
         video_title = video["title"]
         video_url = video.get("url", "")
         download_url = video.get("download_url", "")
+        images = video.get("images") or []
+        media_type = video.get("media_type") or ("images" if images else "video")
         author_nickname = video.get("author_nickname", "")
         author_id = video.get("author_id", "")
+        publish_time = video.get("publish_time", "")
         task_id = download_video(
             video_id,
             video_title,
@@ -32,6 +35,9 @@ async def download(request: Request):
             video_page_url=video_url,
             author_nickname=author_nickname,
             author_id=author_id,
+            images=images,
+            media_type=media_type,
+            publish_time=publish_time,
         )
         task_ids.append({"task_id": task_id, "video_id": video_id, "video_title": video_title})
     return {"success": True, "message": "已开始下载 {} 个视频".format(len(task_ids)), "tasks": task_ids}

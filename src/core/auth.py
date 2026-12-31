@@ -5,8 +5,8 @@ import threading
 import time
 import traceback
 
-from config import CHROMEDRIVER_PATH, DOUYIN_LOGIN_TIMEOUT, DOUYIN_LOGIN_URL
-from tools.cookies import delete_cookies, save_cookies
+from config import CHROMEDRIVER_PATH, DOUYIN_LOGIN_TIMEOUT, DOUYIN_LOGIN_URL, IS_ANDROID
+from tools.cookies import delete_cookies, parse_cookie_string, save_cookies
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,12 @@ def get_login_cookie_from_selenium(cancel_event=None):
     cancel_event: 可选的 threading.Event，置位后立即中止等待并关闭浏览器。
     返回 (success, cookie_str, message)
     """
+    if IS_ANDROID:
+        # Android 上没有桌面 Chrome / chromedriver，改用应用内 WebView 登录并抓取 Cookie
+        from core.android_login import login_with_webview
+
+        return login_with_webview(cancel_event)
+
     try:
         from selenium import webdriver
         from selenium.webdriver.chrome.options import Options
@@ -98,7 +104,7 @@ def get_login_cookie_from_selenium(cancel_event=None):
         # 最终校验：必须真正包含 sessionid 才算登录成功，避免保存未登录态
         final_names = {c.get("name", "") for c in cookies}
         if not any(k in final_names for k in LOGIN_COOKIE_KEYS):
-            return False, "", "未检测到登录成功，请完成扫码登录后再试"
+            return False, "", "未检测到登录成功，请完成网页登录后再试"
 
         save_cookies(cookies)
         return True, cookie_str, "登录成功，已自动保存 Cookie"
@@ -127,11 +133,11 @@ def auto_login():
             while login_in_progress["active"] and time.time() < wait_deadline:
                 time.sleep(0.05)
         if login_in_progress["active"]:
-            return {"success": False, "message": "已有登录窗口正在进行，请完成扫码或关闭浏览器后重试"}
+            return {"success": False, "message": "已有登录窗口正在进行，请完成登录或关闭浏览器后重试"}
 
     with login_lock:
         if login_in_progress["active"]:
-            return {"success": False, "message": "已有登录窗口正在进行，请完成扫码或关闭浏览器后重试"}
+            return {"success": False, "message": "已有登录窗口正在进行，请完成登录或关闭浏览器后重试"}
         login_in_progress["active"] = True
         login_cancel_event.clear()
 
@@ -152,6 +158,52 @@ def cancel_login():
     while login_in_progress["active"] and time.time() < deadline:
         time.sleep(0.05)
     return {"success": True, "message": "已取消登录"}
+
+
+def import_cookies(cookie_text):
+    """导入用户粘贴的 Cookie：解析、校验 sessionid、保存并验证登录态。"""
+    if login_in_progress["active"]:
+        # 有扫码登录正在进行时先取消，避免旧流程完成后覆盖刚导入的 Cookie
+        login_cancel_event.set()
+        deadline = time.time() + 5
+        while login_in_progress["active"] and time.time() < deadline:
+            time.sleep(0.05)
+        if login_in_progress["active"]:
+            return {"success": False, "message": "正在网页登录，请先取消后再导入 Cookie"}
+
+    cookies = parse_cookie_string(cookie_text)
+    if not cookies:
+        return {"success": False, "message": "未识别到有效的 Cookie，请粘贴包含 name=value 的完整 Cookie 字符串"}
+
+    names = {c.get("name", "") for c in cookies}
+    if not any(k in names for k in LOGIN_COOKIE_KEYS):
+        return {"success": False, "message": "Cookie 中缺少 sessionid，请确认已登录抖音后复制完整的 Cookie"}
+
+    save_cookies(cookies)
+
+    # 用接口实际校验一次，避免保存过期/不完整的 Cookie
+    try:
+        from api.douyin import get_self_profile
+
+        profile = get_self_profile()
+        nickname = profile.get("nickname", "")
+    except Exception as e:
+        try:
+            delete_cookies()
+        except Exception:
+            pass
+        logger.warning("Imported cookie verification failed: {}".format(e))
+        return {"success": False, "message": "Cookie 校验失败，可能已过期或不完整：{}".format(e)}
+
+    message = "Cookie 导入成功"
+    if nickname:
+        message += "，当前账号：{}".format(nickname)
+    return {
+        "success": True,
+        "message": message,
+        "cookie_count": len(cookies),
+        "nickname": nickname,
+    }
 
 
 def logout():

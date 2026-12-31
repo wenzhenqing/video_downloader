@@ -1,9 +1,11 @@
 """视频列表获取与解析：主页作品、喜欢、收藏、关注、单个视频"""
 
 import logging
+import os
 import re
 import time
 import urllib.parse
+from datetime import datetime
 
 from api.client import resolve_share_url
 from api.douyin import (
@@ -34,50 +36,176 @@ def extract_sec_uid(url):
     return None
 
 
+_HEVC_CODEC_TAGS = (b"hvc1", b"hev1")
+_H264_CODEC_TAGS = (b"avc1", b"avc3")
+
+
+def is_hevc_file(path):
+    """判断本地 mp4 是否为 H.265/HEVC（Chromium 只能解码音轨，画面会黑屏）"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            chunks = [f.read(4 * 1024 * 1024)]
+            if size > 8 * 1024 * 1024:
+                f.seek(max(0, size - 4 * 1024 * 1024))
+                chunks.append(f.read(4 * 1024 * 1024))
+    except OSError:
+        return False
+    data = b"".join(chunks)
+    hevc_pos = [pos for tag in _HEVC_CODEC_TAGS if (pos := data.find(tag)) != -1]
+    if not hevc_pos:
+        return False
+    h264_pos = [pos for tag in _H264_CODEC_TAGS if (pos := data.find(tag)) != -1]
+    if not h264_pos:
+        return True
+    return min(hevc_pos) < min(h264_pos)
+
+
+def _entry_is_h265(entry):
+    """判断清晰度条目是否为 H.265/HEVC（Chromium 无法硬解播放，优先避开）"""
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("is_h265") in (1, True, "1"):
+        return True
+    if entry.get("is_bytevc1") in (1, True, "1"):
+        return True
+    url_list = ((entry.get("play_addr") or {}).get("url_list") or []) if isinstance(
+        entry.get("play_addr"), dict
+    ) else []
+    for url in url_list:
+        lower = str(url).lower()
+        if "bytevc1" in lower or "h265" in lower:
+            return True
+    return False
+
+
+def _video_url_candidates(video_data):
+    """收集所有可选播放地址，附带码率与是否 H.265 标记"""
+    candidates = []
+    for entry in video_data.get("bit_rate") or []:
+        if not isinstance(entry, dict):
+            continue
+        play_addr = entry.get("play_addr") or {}
+        is_h265 = _entry_is_h265(entry)
+        bit_rate = entry.get("bit_rate") or 0
+        for url in play_addr.get("url_list", []) if isinstance(play_addr, dict) else []:
+            if url:
+                candidates.append({
+                    "url": url,
+                    "bit_rate": bit_rate,
+                    "is_h265": is_h265,
+                    "watermarked": "playwm" in url,
+                })
+    # 详情顶层的 play_addr_h264 是明确的 H.264 源，作为补充候选
+    h264_addr = video_data.get("play_addr_h264") or {}
+    if isinstance(h264_addr, dict):
+        for url in h264_addr.get("url_list", []):
+            if url:
+                candidates.append({
+                    "url": url,
+                    "bit_rate": 0,
+                    "is_h265": False,
+                    "watermarked": "playwm" in url,
+                })
+    top_is_h265 = _entry_is_h265(video_data)
+    for key in ("play_addr", "download_addr", "download_suffix_logo_addr"):
+        addr = video_data.get(key) or {}
+        if not isinstance(addr, dict):
+            continue
+        for url in addr.get("url_list", []):
+            if url:
+                candidates.append({
+                    "url": url,
+                    "bit_rate": 0,
+                    "is_h265": top_is_h265,
+                    "watermarked": "playwm" in url,
+                })
+    return candidates
+
+
 def extract_best_video_url(video_data):
-    bit_rate_list = video_data.get("bit_rate", [])
-    if bit_rate_list:
-        best = sorted(bit_rate_list, key=lambda x: x.get("bit_rate", 0), reverse=True)[0]
-        play_addr = best.get("play_addr", {})
-        url_list = play_addr.get("url_list", [])
-        if url_list:
-            for u in url_list:
-                if "playwm" not in u:
-                    return u
-            return url_list[0]
-    play_addr = video_data.get("play_addr", {})
-    url_list = play_addr.get("url_list", [])
-    if url_list:
-        for u in url_list:
-            if "playwm" not in u:
-                return u
-        return url_list[0]
-    download_addr = video_data.get("download_addr", {})
-    url_list = download_addr.get("url_list", [])
-    if url_list:
-        return url_list[0]
-    return None
+    """选择最佳下载地址：优先 H.264（保证浏览器/Electron 可播放），同编码取最高码率"""
+    candidates = _video_url_candidates(video_data or {})
+    if not candidates:
+        return None
+    h264 = [c for c in candidates if not c["is_h265"]]
+    pool = h264 or candidates
+    non_watermarked = [c for c in pool if not c["watermarked"]]
+    pool = non_watermarked or pool
+    best = max(pool, key=lambda c: c["bit_rate"])
+    return best["url"]
 
 
 def extract_play_url(video_data):
-    play_addr = video_data.get("play_addr", {})
-    url_list = play_addr.get("url_list", [])
-    if url_list:
-        for u in url_list:
-            if "playwm" in u:
-                return u
-        return url_list[0]
-    bit_rate_list = video_data.get("bit_rate", [])
-    if bit_rate_list:
-        best = sorted(bit_rate_list, key=lambda x: x.get("bit_rate", 0), reverse=True)[0]
-        play_addr = best.get("play_addr", {})
-        url_list = play_addr.get("url_list", [])
-        if url_list:
-            for u in url_list:
-                if "playwm" in u:
-                    return u
-            return url_list[0]
-    return None
+    """选择预览播放地址：优先 H.264 的水印播放源（playwm）"""
+    candidates = _video_url_candidates(video_data or {})
+    if not candidates:
+        return None
+    h264 = [c for c in candidates if not c["is_h265"]]
+    pool = h264 or candidates
+    watermarked = [c for c in pool if c["watermarked"]]
+    pool = watermarked or pool
+    return max(pool, key=lambda c: c["bit_rate"])["url"]
+
+
+def _first_nonempty_url(url_list):
+    for url in url_list or []:
+        if url:
+            return url
+    return ""
+
+
+def extract_images(item):
+    """提取图文/动图作品的图片列表，兼容图集与实况动图（live photo）"""
+    raw_images = item.get("images") or []
+    if not raw_images:
+        image_post = item.get("image_post_info") or {}
+        raw_images = image_post.get("images") or item.get("image_list") or []
+
+    images = []
+    for raw in raw_images:
+        if not isinstance(raw, dict):
+            continue
+        image_video = raw.get("video") if isinstance(raw.get("video"), dict) else {}
+        video_url = extract_best_video_url(image_video) if image_video else None
+        url = _first_nonempty_url(raw.get("url_list")) or _first_nonempty_url(
+            raw.get("download_url_list")
+        )
+        if not url and image_video:
+            cover = image_video.get("cover") or image_video.get("origin_cover") or {}
+            if isinstance(cover, dict):
+                url = _first_nonempty_url(cover.get("url_list"))
+        if not url and not video_url:
+            continue
+        images.append({
+            "url": url or "",
+            # url_list 通常是无水印原图；download_url_list 可能带水印，仅作兜底
+            "download_url": url or "",
+            "video_url": video_url or "",
+            "is_live": bool(video_url),
+            "width": raw.get("width") or image_video.get("width") or 0,
+            "height": raw.get("height") or image_video.get("height") or 0,
+        })
+    return images
+
+
+def format_publish_time(value):
+    """把抖音 create_time（Unix 秒/毫秒时间戳）转为本地时间 YYYY-MM-DD HH:MM:SS"""
+    if value in (None, ""):
+        return ""
+    try:
+        ts = int(float(value))
+    except (TypeError, ValueError):
+        return ""
+    if ts <= 0:
+        return ""
+    if ts > 10 ** 12:
+        # 毫秒级时间戳
+        ts //= 1000
+    try:
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+    except (OSError, OverflowError, ValueError):
+        return ""
 
 
 def extract_author_info(item):
@@ -156,21 +284,28 @@ def parse_video_item(item, history):
         if len(desc) > 80:
             desc = desc[:80] + "..."
         video = item.get("video", {})
+        images = extract_images(item)
+        is_image_post = bool(images)
         cover = ""
-        if video.get("cover") and video["cover"].get("url_list"):
+        if is_image_post:
+            cover = images[0].get("url", "")
+        if not cover and video.get("cover") and video["cover"].get("url_list"):
             cover = video["cover"]["url_list"][0]
         if not cover and video.get("origin_cover") and video["origin_cover"].get("url_list"):
             cover = video["origin_cover"]["url_list"][0]
         duration = video.get("duration", 0)
         duration_str = (
             "{:02d}:{:02d}".format(int(duration) // 1000 // 60, int(duration) // 1000 % 60)
-            if duration
+            if duration and not is_image_post
             else ""
         )
-        video_download_url = extract_best_video_url(video)
-        video_play_url = extract_play_url(video)
-        video_page_url = "https://www.douyin.com/video/{}".format(aweme_id)
+        video_download_url = extract_best_video_url(video) if not is_image_post else None
+        video_play_url = extract_play_url(video) if not is_image_post else None
+        video_page_url = "https://www.douyin.com/{}/{}".format(
+            "note" if is_image_post else "video", aweme_id
+        )
         author_nickname, author_id = extract_author_info(item)
+        publish_time = format_publish_time(item.get("create_time"))
         author = item.get("author") or {}
         author_sec_uid = (author.get("sec_uid") or "").strip()
         author_homepage = (
@@ -192,12 +327,15 @@ def parse_video_item(item, history):
             "url": video_page_url,
             "download_url": video_download_url or "",
             "play_url": video_play_url or "",
+            "media_type": "images" if is_image_post else "video",
+            "images": images,
             "duration": duration_str,
             "author_nickname": author_nickname,
             "author_id": author_id,
             "author_homepage": author_homepage,
             "author_avatar": author_avatar,
             "is_top": bool(item.get("is_top")),
+            "publish_time": publish_time,
             "downloaded": aweme_id in history,
             "download_time": history.get(aweme_id, {}).get("download_time", ""),
             "local_path": history.get(aweme_id, {}).get("local_path", ""),

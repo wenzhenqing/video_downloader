@@ -2,15 +2,62 @@
 
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from api.douyin import get_self_profile
+from config import IS_ANDROID
 from core.auth import auto_login as core_auto_login
 from core.auth import cancel_login as core_cancel_login
+from core.auth import import_cookies as core_import_cookies
 from core.auth import logout as core_logout
+from tools.cookies import load_cookies, load_cookies_dict
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+@router.get("/api/platform")
+def platform():
+    """当前运行平台，前端据此显示仅移动端可用的入口（如粘贴 Cookie 导入）"""
+    return {"platform": "android" if IS_ANDROID else "desktop"}
+
+
+@router.post("/api/import_cookies")
+async def import_cookies(request: Request):
+    """粘贴 Cookie 导入登录（Android 端兜底登录方式）"""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    cookie_text = data.get("cookie", "") if isinstance(data, dict) else ""
+    return core_import_cookies(cookie_text)
+
+
+@router.post("/api/clipboard")
+def read_clipboard():
+    """Android 端读取系统剪贴板文本，供「从剪贴板粘贴」按钮使用"""
+    if not IS_ANDROID:
+        return {"success": False, "message": "仅 Android 端支持读取系统剪贴板"}
+    try:
+        import android_bridge
+
+        return {"success": True, "text": android_bridge.get_clipboard()}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
+
+
+@router.get("/api/export_cookies")
+def export_cookies():
+    """导出当前登录 Cookie，供用户复制或导出为 JSON 文件"""
+    cookie = load_cookies()
+    if not cookie:
+        return {"success": False, "message": "未登录，暂无 Cookie 可导出"}
+    cookies = [
+        {"name": name, "value": value}
+        for name, value in load_cookies_dict().items()
+        if name
+    ]
+    return {"success": True, "cookie": cookie, "cookies": cookies}
 
 
 @router.get("/api/user_info")
