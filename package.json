@@ -4,7 +4,7 @@
   "private": true,
   "description": "抖音短视频下载工具 - Electron 桌面版",
   "author": "wen",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",

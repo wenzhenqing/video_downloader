@@ -2,59 +2,18 @@
 
 一个抖音视频无水印、高清晰度下载工具，支持 Windows 桌面端、浏览器模式与 Android 端。前端基于 React + Vite + Tailwind CSS，后端基于 FastAPI，桌面端基于 Electron（Nuitka 编译后端），Android 端基于 Chaquopy（APK 内嵌 Python 后端 + 原生 WebView），支持扫码登录 / Cookie 导入、批量获取博主的作品（视频与图文/图集/实况动图）、喜欢、关注、收藏列表浏览、M3U8 链接下载与下载历史管理。
 
-## 功能特性
-
-### 账号与登录
-- **扫码自动登录**：桌面端通过 Selenium 打开 Chrome 访问抖音首页，使用抖音 App 扫码登录，自动检测 `sessionid` 并保存 Cookie 到 `cookies.txt`；Android 端在应用内 WebView 中以桌面模式打开抖音网页版，自动弹出扫码登录框，检测到 Cookie 后保存返回
-- **粘贴 Cookie 导入（Android）**：登录弹窗内可手动粘贴或一键读取剪贴板中的 `Cookie` 字符串导入登录，后端校验 `sessionid` 与账号有效性后再覆盖本地登录态
-- **登录态管理**：支持取消登录（切换账号时登录弹窗可关闭）、退出登录、切换账号；退出后会清理本地 Cookie 与页面缓存
-- **侧边栏账号信息**：展示当前登录用户的头像、昵称、抖音号，可点击跳转抖音主页
-
-### 视频获取
-- **博主主页批量获取**：输入博主主页链接，分页/滚动加载全部作品，支持「未下载」状态识别，避免重复下载
-- **图文作品支持**：自动识别图文 / 图集 / 实况动图（live photo）作品，卡片角标显示「N张 / 图片 / 动图」，卡片跳转与作品链接使用 `https://www.douyin.com/note/{ID}`
-- **单视频解析**：支持粘贴单个视频链接（含分享短链）解析视频信息
-- **喜欢列表**：查看当前账号点赞过的视频，支持预览与批量下载
-- **关注列表**：查看当前账号关注的博主，支持一键打开博主作品页或跳转抖音主页
-- **收藏列表**：查看当前账号收藏的视频，支持预览与批量下载
-- **收藏博主**：将常用的博主主页收藏到本地，方便下次快速获取作品
-
-### 下载能力
-- **无水印最高清晰度**：自动从视频数据中选择最佳画质地址
-- **并发下载控制**：默认最多同时下载 5 个视频（可通过 `DOWNLOAD_MAX_CONCURRENCY` 调整），超出任务自动排队
-- **实时下载进度**：下载任务面板展示每个任务的状态、进度百分比与已下载大小
-- **按作者归档**：视频保存为 `下载目录/@{用户名}_#{抖音号}_#{用户UID}/{视频标题}_#{发布日期}_#@{用户名}_#{视频唯一ID}.mp4`（发布日期取自作品 `create_time`，格式 `YYYY-MM-DD`，取不到时省略该段）；单张图片/动图保存为同名 `.jpg/.webp/.mp4` 等文件；多图作品在作者目录下创建 `{视频标题}_#{发布日期}_#@{用户名}_#{视频唯一ID}` 文件夹，按 `{作品名}_01.webp`、`{作品名}_02.webp`… 依次保存（扩展名取自图片地址 `url`，常见为 `.webp`，实况动图的视频流保存为 `.mp4`）；中断后再次下载会跳过已存在的图片，只补下缺失的文件
-- **按唯一 ID 防重复**：`{视频标题}_#{发布日期}_#@{用户名}_#{视频唯一ID}` 中以 `_#` 作为分隔符；下载前通过视频唯一 ID 查找历史记录及作者目录下的已下载文件，已下载则直接跳过（图文作品按文件数量校验，缺图时只补下缺失文件）
-- **作品预览**：卡片悬停按钮打开预览弹窗，视频支持在线播放，图文作品支持图集轮播（左右按钮 / 键盘 ← → 切换 + 底部缩略图条），并支持单个作品直接下载；下载历史中的图文作品同样可回看本地图片
-
-### 视频链接下载（M3U8 → MP4）
-- **粘贴链接直接下载**：侧边栏「链接下载」页面输入 M3U8（HLS）视频链接，后端自动解析播放列表、并发下载全部分片、合并并转换为 MP4，保存到下载目录
-- **主播放列表自动选优**：遇到多清晰度主播放列表时自动选择分辨率 / 码率最高的子列表
-- **加密与 fMP4 支持**：支持 AES-128 加密分片（自动获取密钥并解密）与 fMP4（`EXT-X-MAP`）格式分片
-- **链接解析预览**：下载前可点击「解析」查看标题、时长、分片数、清晰度与加密方式
-- **实时进度**：分阶段展示「解析中 → 下载分片 N/M → 合并转 MP4」，完成后写入下载历史
-- **防盗链支持**：高级选项可填写 Referer 与 Cookie；遇到转封装失败时自动降级为转码（`copy` → 音频转 AAC → 全量转 H.264/AAC）
-- **无 ffmpeg 的自动兜底**：依赖 `imageio-ffmpeg` 自带的 ffmpeg；打包时会把 `ffmpeg.exe` 一并打进安装包（也可通过环境变量 `FFMPEG_PATH` 指定系统 ffmpeg）
-
-### 界面与体验
-- **中后台侧边栏布局**：获取作品、喜欢、关注、收藏、下载、获取记录、设置、链接下载八个页面
-- **主题切换**：支持浅色 / 深色模式
-- **页面状态缓存**：切换页面时保留已加载数据与滚动位置，刷新后仍停留在当前页面
-- **下载历史**：记录每个作品的标题、作者、保存路径（图文作品记录 `local_paths` 列表与 `media_type`）、下载时间与文件大小，支持清空记录
-- **下载目录设置**：支持自定义下载目录、写入权限检测、打开下载文件夹
-
 ## 技术栈
 
-| 层 | 技术 |
-| --- | --- |
-| 后端 | Python 3.13+、FastAPI、Uvicorn、python-dotenv、Selenium、cryptography（AES-128 解密）、imageio-ffmpeg（内置 ffmpeg） |
-| 前端 | React 19、TypeScript、Vite 8、Tailwind CSS 4、shadcn 风格组件（Base UI / Radix）、lucide-react、motion |
-| Python 打包 | Nuitka 4.5（后端 standalone 目录） |
-| 桌面端 | Electron 45（创建窗口、启动/停止后端进程） |
-| 安装包 | electron-builder 26（Windows NSIS 安装包） |
-| Android 端 | Chaquopy 17（APK 内嵌 Python 3.13 + FastAPI 后端）、原生 Kotlin + WebView 壳、Gradle 8.9 / AGP 8.7 |
-| 依赖管理 | uv（`pyproject.toml` + `uv.lock`）、npm（`frontend/package-lock.json`、根目录 `package-lock.json`） |
-| 默认端口 | `5001`（桌面端自动选择空闲端口） |
+| 层          | 技术                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| 后端        | Python 3.13+、FastAPI、Uvicorn、python-dotenv、Selenium、cryptography（AES-128 解密）、imageio-ffmpeg（内置 ffmpeg） |
+| 前端        | React 19、TypeScript、Vite 8、Tailwind CSS 4、shadcn 风格组件（Base UI / Radix）、lucide-react、motion               |
+| Python 打包 | Nuitka 4.5（后端 standalone 目录）                                                                                   |
+| 桌面端      | Electron 45（创建窗口、启动/停止后端进程）                                                                           |
+| 安装包      | electron-builder 26（Windows NSIS 安装包）                                                                           |
+| Android 端  | Chaquopy 17（APK 内嵌 Python 3.13 + FastAPI 后端）、原生 Kotlin + WebView 壳、Gradle 8.9 / AGP 8.7                   |
+| 依赖管理    | uv（`pyproject.toml` + `uv.lock`）、npm（`frontend/package-lock.json`、根目录 `package-lock.json`）                  |
+| 默认端口    | `5001`（桌面端自动选择空闲端口）                                                                                     |
 
 ## 目录结构
 
@@ -146,21 +105,21 @@ cp .env.example .env
 
 常用配置项：
 
-| 变量 | 说明 | 默认值 |
-| --- | --- | --- |
-| `APP_HOST` / `APP_PORT` | 服务监听地址与端口 | `0.0.0.0` / `5001` |
-| `APP_URL` | 启动后自动打开的地址 | `http://127.0.0.1:5001` |
-| `DEFAULT_DOWNLOAD_DIR` | 默认下载目录 | `downloads` |
-| `CHROMEDRIVER_PATH` | chromedriver 路径 | `drivers/chromedriver-win64/chromedriver.exe` |
-| `DOUYIN_LOGIN_TIMEOUT` | 扫码登录等待超时（秒） | `180` |
-| `DOWNLOAD_MAX_CONCURRENCY` | 最大并发下载数 | `5` |
-| `DOWNLOAD_CHUNK_SIZE` | 下载分块大小（字节） | `524288` |
-| `DOWNLOAD_TIMEOUT` | 下载超时（秒） | `30` |
-| `M3U8_SEGMENT_CONCURRENCY` | M3U8 分片并发下载数 | `8` |
-| `M3U8_MAX_RETRIES` | M3U8 分片失败重试次数 | `3` |
-| `M3U8_REQUEST_TIMEOUT` | M3U8 请求超时（秒） | `30` |
-| `M3U8_MAX_CONCURRENT_TASKS` | 同时进行的 M3U8 任务数 | `2` |
-| `FFMPEG_PATH` | 指定系统 ffmpeg 路径（默认使用内置版本） | 空 |
+| 变量                        | 说明                                     | 默认值                                        |
+| --------------------------- | ---------------------------------------- | --------------------------------------------- |
+| `APP_HOST` / `APP_PORT`     | 服务监听地址与端口                       | `0.0.0.0` / `5001`                            |
+| `APP_URL`                   | 启动后自动打开的地址                     | `http://127.0.0.1:5001`                       |
+| `DEFAULT_DOWNLOAD_DIR`      | 默认下载目录                             | `downloads`                                   |
+| `CHROMEDRIVER_PATH`         | chromedriver 路径                        | `drivers/chromedriver-win64/chromedriver.exe` |
+| `DOUYIN_LOGIN_TIMEOUT`      | 扫码登录等待超时（秒）                   | `180`                                         |
+| `DOWNLOAD_MAX_CONCURRENCY`  | 最大并发下载数                           | `5`                                           |
+| `DOWNLOAD_CHUNK_SIZE`       | 下载分块大小（字节）                     | `524288`                                      |
+| `DOWNLOAD_TIMEOUT`          | 下载超时（秒）                           | `30`                                          |
+| `M3U8_SEGMENT_CONCURRENCY`  | M3U8 分片并发下载数                      | `8`                                           |
+| `M3U8_MAX_RETRIES`          | M3U8 分片失败重试次数                    | `3`                                           |
+| `M3U8_REQUEST_TIMEOUT`      | M3U8 请求超时（秒）                      | `30`                                          |
+| `M3U8_MAX_CONCURRENT_TASKS` | 同时进行的 M3U8 任务数                   | `2`                                           |
+| `FFMPEG_PATH`               | 指定系统 ffmpeg 路径（默认使用内置版本） | 空                                            |
 
 > 仓库不包含 `drivers/` 目录下的 chromedriver。使用扫码登录前，请下载与本地 Chrome 版本匹配的 ChromeDriver（win64），解压到 `drivers/chromedriver-win64/`，或将 `CHROMEDRIVER_PATH` 指向已有路径；未找到时会尝试交给 Selenium Manager 自动处理。
 
@@ -220,12 +179,12 @@ Android 端是独立工程（`android/`），**不会改动桌面端的构建与
 
 实现方式与桌面端一一对应：
 
-| 桌面端 | Android 端 |
-| --- | --- |
-| Electron 窗口加载 `http://127.0.0.1:<端口>` | 原生 `MainActivity` 用 WebView 加载 `http://127.0.0.1:<端口>` |
-| Nuitka 打包的 FastAPI 后端 | Chaquopy 在 APK 内嵌 Python 3.13 运行同一套 `src/` 后端（uvicorn，`loop=asyncio`、`http=h11`） |
-| Selenium + Chrome 扫码登录 | 应用内 `LoginActivity` 以桌面模式（伪装 UA/`userAgentData` 等桌面特征）WebView 打开抖音网页版，加载后由原生侧轮询页面并注入真实触摸点开「登录」入口，自动弹出扫码登录框（无需手动点右上角「登录」），检测到 `sessionid` Cookie 后自动保存返回；登录弹窗另提供「粘贴 Cookie 导入」兜底入口（Android 专属，可一键读取系统剪贴板） |
-| 下载到用户指定目录 | 固定保存到公共目录 `Download/DouyinDownloader`（首次启动申请「所有文件访问权限」；未授权时退回应用专属目录 `Android/data/<包名>/files/downloads`） |
+| 桌面端                                      | Android 端                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Electron 窗口加载 `http://127.0.0.1:<端口>` | 原生 `MainActivity` 用 WebView 加载 `http://127.0.0.1:<端口>`                                                                                                                                                                                                                                                                   |
+| Nuitka 打包的 FastAPI 后端                  | Chaquopy 在 APK 内嵌 Python 3.13 运行同一套 `src/` 后端（uvicorn，`loop=asyncio`、`http=h11`）                                                                                                                                                                                                                                  |
+| Selenium + Chrome 扫码登录                  | 应用内 `LoginActivity` 以桌面模式（伪装 UA/`userAgentData` 等桌面特征）WebView 打开抖音网页版，加载后由原生侧轮询页面并注入真实触摸点开「登录」入口，自动弹出扫码登录框（无需手动点右上角「登录」），检测到 `sessionid` Cookie 后自动保存返回；登录弹窗另提供「粘贴 Cookie 导入」兜底入口（Android 专属，可一键读取系统剪贴板） |
+| 下载到用户指定目录                          | 固定保存到公共目录 `Download/DouyinDownloader`（首次启动申请「所有文件访问权限」；未授权时退回应用专属目录 `Android/data/<包名>/files/downloads`）                                                                                                                                                                              |
 
 构建前置要求：
 
@@ -323,65 +282,69 @@ make clean
 
 ## 后端接口一览
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/user_info` | 当前登录用户信息 |
-| GET | `/api/platform` | 返回当前运行平台（`desktop` / `android`，前端据此展示 Android 专属入口） |
-| POST | `/api/auto_login` | 启动扫码登录流程 |
-| POST | `/api/cancel_login` | 取消正在进行的登录 |
-| POST | `/api/logout` | 退出登录并清理 Cookie |
-| POST | `/api/import_cookies` | 粘贴 Cookie 字符串导入登录（校验 `sessionid` 与账号有效性） |
-| GET | `/api/export_cookies` | 导出当前 Cookie 字符串 |
-| POST | `/api/clipboard` | 读取系统剪贴板内容（Android 专属，用于一键粘贴 Cookie） |
-| POST | `/api/fetch_videos` | 获取博主作品 / 解析单个视频（`mode`: `user` / `single`） |
-| GET | `/api/favorite_videos` | 当前账号的喜欢列表（`cursor` 翻页） |
-| GET | `/api/collect_videos` | 当前账号的收藏列表（`cursor` 翻页） |
-| GET | `/api/following_list` | 当前账号的关注列表（`max_time` 翻页） |
-| GET | `/api/video_author/{video_id}` | 从视频详情补取作者昵称与抖音号 |
-| GET | `/api/play/{video_id}` | 视频播放代理（支持 Range） |
-| POST | `/api/download` | 提交下载任务 |
-| POST | `/api/download_status` | 查询下载任务状态与进度 |
-| GET | `/api/downloaded_file/{video_id}` | 获取本地已下载文件 |
-| GET | `/api/history` | 下载历史 |
-| POST | `/api/clear_history` | 清空下载历史 |
-| GET / POST | `/api/favorites` | 获取 / 添加收藏博主 |
-| DELETE | `/api/favorites/{index}` | 删除收藏博主 |
-| GET / POST | `/api/settings` | 读取 / 保存下载目录设置 |
-| POST | `/api/browse_folder` | 弹出系统目录选择框 |
-| POST | `/api/open_downloads` | 在资源管理器中打开下载目录 |
-| POST | `/api/clear_cache` | 清除下载历史与残留临时文件（不删除已下载的视频） |
-| POST | `/api/url_probe` | 解析 M3U8 链接（标题 / 时长 / 分片数 / 清晰度 / 加密方式） |
-| POST | `/api/url_download` | 创建 M3U8 下载任务（分片下载 → 合并 → 转 MP4） |
-| POST | `/api/url_download_status` | 查询 M3U8 下载任务状态与进度 |
+| 方法       | 路径                              | 说明                                                                     |
+| ---------- | --------------------------------- | ------------------------------------------------------------------------ |
+| GET        | `/api/user_info`                  | 当前登录用户信息                                                         |
+| GET        | `/api/platform`                   | 返回当前运行平台（`desktop` / `android`，前端据此展示 Android 专属入口） |
+| POST       | `/api/auto_login`                 | 启动扫码登录流程                                                         |
+| POST       | `/api/cancel_login`               | 取消正在进行的登录                                                       |
+| POST       | `/api/logout`                     | 退出登录并清理 Cookie                                                    |
+| POST       | `/api/import_cookies`             | 粘贴 Cookie 字符串导入登录（校验 `sessionid` 与账号有效性）              |
+| GET        | `/api/export_cookies`             | 导出当前 Cookie 字符串                                                   |
+| POST       | `/api/clipboard`                  | 读取系统剪贴板内容（Android 专属，用于一键粘贴 Cookie）                  |
+| POST       | `/api/fetch_videos`               | 获取博主作品 / 解析单个视频（`mode`: `user` / `single`）                 |
+| GET        | `/api/favorite_videos`            | 当前账号的喜欢列表（`cursor` 翻页）                                      |
+| GET        | `/api/collect_videos`             | 当前账号的收藏列表（`cursor` 翻页）                                      |
+| GET        | `/api/following_list`             | 当前账号的关注列表（`max_time` 翻页）                                    |
+| GET        | `/api/video_author/{video_id}`    | 从视频详情补取作者昵称与抖音号                                           |
+| GET        | `/api/play/{video_id}`            | 视频播放代理（支持 Range）                                               |
+| POST       | `/api/download`                   | 提交下载任务                                                             |
+| POST       | `/api/download_status`            | 查询下载任务状态与进度                                                   |
+| GET        | `/api/downloaded_file/{video_id}` | 获取本地已下载文件                                                       |
+| GET        | `/api/history`                    | 下载历史                                                                 |
+| POST       | `/api/clear_history`              | 清空下载历史                                                             |
+| GET / POST | `/api/favorites`                  | 获取 / 添加收藏博主                                                      |
+| DELETE     | `/api/favorites/{index}`          | 删除收藏博主                                                             |
+| GET / POST | `/api/settings`                   | 读取 / 保存下载目录设置                                                  |
+| POST       | `/api/browse_folder`              | 弹出系统目录选择框                                                       |
+| POST       | `/api/open_downloads`             | 在资源管理器中打开下载目录                                               |
+| POST       | `/api/clear_cache`                | 清除下载历史与残留临时文件（不删除已下载的视频）                         |
+| POST       | `/api/url_probe`                  | 解析 M3U8 链接（标题 / 时长 / 分片数 / 清晰度 / 加密方式）               |
+| POST       | `/api/url_download`               | 创建 M3U8 下载任务（分片下载 → 合并 → 转 MP4）                           |
+| POST       | `/api/url_download_status`        | 查询 M3U8 下载任务状态与进度                                             |
 
 ## 本地数据文件
 
 以下文件在运行时自动生成，并已加入 `.gitignore`。浏览器模式与开发模式位于项目根目录；安装后的 Electron 桌面端位于 `%APPDATA%\douyin-downloader-desktop`（可通过环境变量 `DOUYIN_DATA_DIR` 覆盖）：
 
-| 文件 / 目录 | 说明 |
-| --- | --- |
-| `.env` | 本地环境配置 |
-| `cookies.txt` | 登录 Cookie |
-| `settings.json` | 下载目录等设置 |
-| `download_history.json` | 下载历史 |
-| `favorites.json` | 收藏的博主列表 |
-| `downloader.log` | 运行日志 |
-| `backend-stderr.log` | 桌面端后端 stderr 日志 |
-| `downloads/` | 默认下载目录 |
-| `drivers/` | 本地 ChromeDriver（桌面端使用打包进 `resources/backend/drivers` 的内置版本） |
+| 文件 / 目录             | 说明                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `.env`                  | 本地环境配置                                                                 |
+| `cookies.txt`           | 登录 Cookie                                                                  |
+| `settings.json`         | 下载目录等设置                                                               |
+| `download_history.json` | 下载历史                                                                     |
+| `favorites.json`        | 收藏的博主列表                                                               |
+| `downloader.log`        | 运行日志                                                                     |
+| `backend-stderr.log`    | 桌面端后端 stderr 日志                                                       |
+| `downloads/`            | 默认下载目录                                                                 |
+| `drivers/`              | 本地 ChromeDriver（桌面端使用打包进 `resources/backend/drivers` 的内置版本） |
 
 ## 常见问题
 
 ### Q: 打开页面一直提示未登录 / 获取列表失败？
+
 请先完成扫码登录；若登录已失效，在「设置」中退出登录后重新扫码。私密账号或链接格式不正确也会导致获取不到作品。
 
 ### Q: 扫码登录时浏览器没有弹出？
+
 请确认本机已安装 Google Chrome，并检查 `drivers/chromedriver-win64/chromedriver.exe` 是否存在且与 Chrome 版本匹配。
 
 ### Q: 下载提示目录不存在或没有写入权限？
+
 在「设置」中选择程序目录下的文件夹或其他可写目录（如 `D:\MyVideos`），避免使用需要管理员权限的系统保护目录。
 
 ### Q: 页面提示「前端未构建，请先执行 make build」？
+
 后端托管的是前端构建产物，请先执行前端构建：
 
 ```bash
@@ -390,21 +353,33 @@ cd frontend && npm install && npm run build
 ```
 
 ### Q: 启动后浏览器没有自动打开？
+
 手动访问 <http://127.0.0.1:5001> 即可。
 
 ### Q: 如何停止程序？
+
 - 桌面端：关闭应用窗口即可，Electron 会自动结束后端进程（包括扫码登录打开的 Chrome）。
 - 浏览器模式：关闭启动窗口或按 `Ctrl+C`；使用 `start.bat` 时关闭标题为 “Douyin Downloader” 的窗口。
 
 ### Q: Android 端打开登录页没有二维码 / 只显示验证码登录？
+
 请确认 APK 为最新构建（已注入桌面 UA/`userAgentData` 伪装并把视口按 980px 布局），且等待页面加载完成（模拟器网络较慢，自动弹出扫码框可能需要 10~30 秒）。若仍无法弹出，可等待页面加载后手动点击右上角「登录」，或改用登录弹窗内的「粘贴 Cookie 导入」。
 
 ### Q: Android 端下载的文件保存在哪里？
+
 默认保存到公共目录 `Download/DouyinDownloader`（首次启动需授予「所有文件访问权限」，授权后请强制停止应用再重新打开）；未授权时退回应用专属目录 `Android/data/com.wen.douyin.downloader/files/downloads`。
 
 ### Q: 模拟器窗口启动后跑到屏幕上方 / 显示不全？
+
 使用 `python android/start_emulator.py` 启动模拟器，脚本会在窗口出现后按屏幕可用区域等比缩放并居中窗口。
 
 ## 免责声明
 
 本工具仅供学习交流与个人备份使用，请勿用于商业用途或大规模抓取。下载的视频版权归原作者所有，使用者应遵守相关法律法规及平台规则，因使用不当产生的一切后果由使用者自行承担。
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源，Copyright 2026 wen。
+
+- 你可以自由使用、修改、分发本项目（包括商业用途），但需保留版权声明与协议文本，并在修改过的文件中注明改动；
+- 本项目按「现状」提供，不附带任何明示或暗示的担保，详见 [LICENSE](LICENSE)。
