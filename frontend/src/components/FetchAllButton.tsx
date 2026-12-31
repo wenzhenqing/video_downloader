@@ -26,30 +26,43 @@ export function FetchAllButton({
     <Button
       type="button"
       size="sm"
-      variant="secondary"
+      variant="ghost"
       onClick={onClick}
       disabled={disabled || (done && !fetching)}
       title={title}
-      className="h-8 shrink-0 gap-1 rounded-md px-2.5 text-xs sm:h-7 sm:px-2"
+      aria-label={
+        fetching
+          ? progressText
+            ? `取消 ${progressText}`
+            : "取消获取"
+          : done
+            ? "已全部获取"
+            : resumable
+              ? "继续获取"
+              : "获取全部"
+      }
+      className="size-9 shrink-0 rounded-md p-0 text-sm md:h-8 md:w-auto md:gap-1 md:bg-secondary md:px-2.5 md:text-xs md:text-secondary-foreground md:shadow-xs md:hover:bg-secondary/80"
     >
       {fetching ? (
-        <X className="size-3.5" />
+        <X className="size-5 md:size-3.5" />
       ) : done ? (
-        <Check className="size-3.5" />
+        <Check className="size-5 md:size-3.5" />
       ) : resumable ? (
-        <Play className="size-3.5" />
+        <Play className="size-5 md:size-3.5" />
       ) : (
-        <ListPlus className="size-3.5" />
+        <ListPlus className="size-5 md:size-3.5" />
       )}
-      {fetching
-        ? progressText
-          ? `取消 ${progressText}`
-          : "取消获取"
-        : done
-          ? "已全部获取"
-          : resumable
-            ? "继续获取"
-            : "获取全部"}
+      <span className="hidden md:inline">
+        {fetching
+          ? progressText
+            ? `取消 ${progressText}`
+            : "取消获取"
+          : done
+            ? "已全部获取"
+            : resumable
+              ? "继续获取"
+              : "获取全部"}
+      </span>
     </Button>
   )
 }

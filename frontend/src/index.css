@@ -6,6 +6,10 @@
 :root {
   --radius: 0.75rem;
 
+  /* 顶部状态栏高度：Android 端由原生桥接写入内联值（CSS px），
+     网页 / PWA 回退到 safe-area-inset-top */
+  --status-bar-height: env(safe-area-inset-top, 0px);
+
   --background: hsl(0 0% 98%);
   --foreground: hsl(0 0% 10%);
 
@@ -172,12 +176,15 @@
   }
 }
 
-/* 移动端：输入框字号保持 16px，避免 iOS Safari 聚焦时自动放大页面 */
-@media (max-width: 767px) {
-  input,
-  textarea,
-  select {
-    font-size: 16px;
+/* 移动端：输入框默认字号 16px，避免 iOS Safari 聚焦时自动放大页面；
+   放在 base 层，允许组件通过 font-size 工具类单独覆盖 */
+@layer base {
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 }
 
@@ -276,4 +283,203 @@
     inset 0 -1px 0 rgb(255 255 255 / 0.06),
     0 2px 8px rgb(0 0 0 / 0.28);
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+/* ===== Android App（WebView）通知提示适配 =====
+   尺寸与移动端网页 toast 保持一致，仅保留状态栏偏移与最小高度兜底
+   （WebView 内 toast 高度测量偏矮，避免内容被裁切），
+   仅对 platform-android（/api/platform 返回 android）生效，不影响网页与桌面端 */
+html.platform-android [data-slot="toast-viewport"] {
+  top: var(--status-bar-height);
+}
+
+html.platform-android [data-slot="toast"] {
+  min-height: 56px;
+}
+
+html.platform-android [data-slot="toast-content"] {
+  min-height: 56px;
+}
+
+/* ===== 移动端全屏播放页（从右侧滑入，与页面切换动画保持一致） ===== */
+@keyframes mobile-player-page-in {
+  from {
+    opacity: 0.5;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.mobile-player-page {
+  animation: mobile-player-page-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* 返回时向右滑出，与进入动画对称 */
+@keyframes mobile-player-page-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(100%);
+  }
+}
+
+.mobile-player-page-out {
+  animation: mobile-player-page-out 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-player-page,
+  .mobile-player-page-out {
+    animation: none;
+  }
+}
+
+/* ===== 移动端页面切换过渡（View Transitions API） ===== */
+::view-transition {
+  background-color: hsl(var(--background));
+}
+
+@keyframes nav-page-in-forward {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes nav-page-out-forward {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-28%);
+  }
+}
+
+@keyframes nav-page-in-back {
+  from {
+    transform: translateX(-28%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes nav-page-out-back {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes nav-page-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nav-page-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+html[data-nav-direction="forward"]::view-transition-old(root) {
+  z-index: 1;
+  mix-blend-mode: normal;
+  animation: nav-page-out-forward 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-nav-direction="forward"]::view-transition-new(root) {
+  z-index: 2;
+  mix-blend-mode: normal;
+  animation: nav-page-in-forward 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-nav-direction="back"]::view-transition-old(root) {
+  z-index: 2;
+  mix-blend-mode: normal;
+  animation: nav-page-out-back 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-nav-direction="back"]::view-transition-new(root) {
+  z-index: 1;
+  mix-blend-mode: normal;
+  animation: nav-page-in-back 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-nav-direction="tab"]::view-transition-old(root) {
+  mix-blend-mode: normal;
+  animation: nav-page-fade-out 0.22s ease both;
+}
+
+html[data-nav-direction="tab"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: nav-page-fade-in 0.22s ease both;
+}
+
+/* ===== 移动端最外层三页轮播（首页 / 下载 / 设置，Swiper 驱动） ===== */
+.mobile-root-carousel {
+  /* 撑满整个视口，页面内容滚动时从悬浮 Tab 栏下方穿过；页面内部各自滚动，不依赖窗口滚动 */
+  height: 100dvh;
+}
+
+.mobile-root-carousel .swiper {
+  height: 100%;
+  overflow: hidden;
+  /* 让点击 Tab / 松手吸附的滑动曲线更顺滑，接近原生轮播手感 */
+  --swiper-wrapper-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mobile-root-carousel .swiper-slide {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+/* 每页独立滚动容器：切页时高度不变，滚动位置互不影响 */
+.mobile-root-carousel .mobile-page-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  /* 底部留出悬浮 Tab 栏高度，滚到底时最后的内容不会被 Tab 栏遮挡 */
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  /* 移动端页面不显示滚动条 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.mobile-root-carousel .mobile-page-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 移动端列表底部内边距：滚动到底时最后一行不被底部悬浮「下载选中」按钮遮挡（桌面端无此按钮） */
+.list-bottom-safe {
+  padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+  .list-bottom-safe {
+    padding-bottom: 0;
+  }
 }

@@ -82,6 +82,9 @@ export function DownloadPanel({ open, tasks, onClose, onGoToDownloads }: Downloa
         </div>
 
         <div className="max-h-[min(260px,38dvh)] min-h-0 overflow-y-auto px-4 py-3 sm:px-5">
+          {taskList.length === 0 && (
+            <p className="py-4 text-center text-xs text-muted-foreground">暂无下载任务</p>
+          )}
           {taskList.map((task) => {
             const isCompleted = task.status === "completed"
             const isError = task.status === "error"

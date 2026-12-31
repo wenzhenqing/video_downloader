@@ -18,8 +18,10 @@ router = APIRouter()
 
 @router.get("/api/platform")
 def platform():
-    """当前运行平台，前端据此显示仅移动端可用的入口（如读取系统剪贴板）"""
-    return {"platform": "android" if IS_ANDROID else "desktop"}
+    """当前运行平台，前端据此适配 Android 端功能"""
+    return {
+        "platform": "android" if IS_ANDROID else "desktop",
+    }
 
 
 @router.post("/api/import_cookies")
@@ -80,6 +82,7 @@ def user_info():
             "nickname": nickname,
             "avatar": avatar,
             "sec_uid": sec_uid,
+            "uid": str(user.get("uid") or ""),
             "unique_id": unique_id,
             "homepage": "https://www.douyin.com/user/{}".format(sec_uid) if sec_uid else "",
             "signature": user.get("signature", ""),

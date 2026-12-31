@@ -4,10 +4,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.widget.Toast
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -76,23 +79,101 @@ class AndroidHost(private val activity: MainActivity) {
         return result.get()
     }
 
-    /** 尝试用系统文档界面打开「下载」目录，失败时用 Toast 提示保存路径 */
+    /**
+     * 打开系统文件管理并直接定位到下载目录（如「下载/DouyinDownloader」）。
+     *
+     * 通过 externalstorage 文档提供者构造目录文档 URI，系统文件管理会直接进入该文件夹；
+     * 若目标目录尚不存在 / 位于应用私有目录（未授存储权限时的兜底目录）无法用文档 URI 定位，
+     * 则退回到公共「下载」根目录；仍失败时用 Toast 提示保存路径。
+     */
     fun openDownloads(path: String) {
         mainHandler.post {
-            val opened = try {
-                val uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "vnd.android.document/directory")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val target = File(path)
+            if (!target.exists()) {
+                try {
+                    target.mkdirs()
+                } catch (_: Exception) {
                 }
-                activity.startActivity(intent)
-                true
-            } catch (e: Exception) {
-                false
             }
-            if (!opened) {
+            // 优先定位到实际下载目录，其次回退到最近的已存在父目录，最后是公共「下载」根目录
+            val candidates = buildList {
+                nearestExistingDir(target)?.let { add(it) }
+                val publicDownloads = publicDownloadDir()
+                if (none { it.absolutePath == publicDownloads.absolutePath }) add(publicDownloads)
+            }
+            if (!openDirectoriesInFileManager(candidates)) {
                 Toast.makeText(activity, "文件已保存到：$path", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /** 打开系统文件管理并定位到指定文件夹（点击已完成下载任务时跳转到文件所在目录） */
+    fun openFolder(path: String) {
+        mainHandler.post {
+            val dir = nearestExistingDir(File(path))
+            if (dir == null || !openDirectoriesInFileManager(listOf(dir))) {
+                Toast.makeText(activity, "无法打开文件夹：$path", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** 返回自身或最近的已存在目录；都不存在时返回 null */
+    private fun nearestExistingDir(dir: File?): File? {
+        var current = dir
+        while (current != null && !current.isDirectory) current = current.parentFile
+        return current
+    }
+
+    private fun publicDownloadDir(): File =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+
+    /** 依次尝试用系统文件管理打开候选目录，任一成功即返回 true */
+    private fun openDirectoriesInFileManager(candidates: List<File>): Boolean {
+        for (candidate in candidates) {
+            val uri = buildDirectoryDocumentUri(candidate) ?: continue
+            try {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                // 当前设备没有能处理该目录 URI 的文件管理，继续尝试下一个候选
+            }
+        }
+        return false
+    }
+
+    /** 把本地目录路径（如 /storage/emulated/0/Download/DouyinDownloader）映射为系统文档 URI */
+    private fun buildDirectoryDocumentUri(dir: File): Uri? {
+        val abs = dir.absolutePath.replace('\\', '/').trimEnd('/')
+        val volume: String
+        var relative: String
+        when {
+            abs == "/sdcard" || abs.startsWith("/sdcard/") -> {
+                volume = "primary"
+                relative = abs.removePrefix("/sdcard")
+            }
+            abs == "/storage/self/primary" || abs.startsWith("/storage/self/primary/") -> {
+                volume = "primary"
+                relative = abs.removePrefix("/storage/self/primary")
+            }
+            Regex("^/storage/emulated/\\d+").containsMatchIn(abs) -> {
+                volume = "primary"
+                relative = abs.replaceFirst(Regex("^/storage/emulated/\\d+"), "")
+            }
+            else -> {
+                val match = Regex("^/storage/([^/]+)(/.*)?$").find(abs) ?: return null
+                volume = match.groupValues[1]
+                relative = match.groupValues[2]
+            }
+        }
+        relative = relative.trim('/')
+        val documentId = if (relative.isEmpty()) "$volume:" else "$volume:$relative"
+        return DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            documentId,
+        )
     }
 }

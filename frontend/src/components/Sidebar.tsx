@@ -3,8 +3,8 @@ import {
   Download,
   ExternalLink,
   Heart,
-  History,
   Link2,
+  LayoutGrid,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -25,17 +25,17 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { cn } from "@/lib/utils"
+import { cn, withDouyinUid } from "@/lib/utils"
 
 export type MenuKey =
   | "fetch"
   | "favorites"
   | "downloads"
-  | "history"
   | "settings"
   | "likes"
   | "following"
   | "link"
+  | "more"
 
 interface SidebarProps {
   active: MenuKey
@@ -44,6 +44,7 @@ interface SidebarProps {
     nickname: string
     avatar: string
     homepage: string
+    uid?: string
     unique_id?: string
   } | null
 }
@@ -54,14 +55,24 @@ const menuItems: { key: MenuKey; label: string; icon: React.ReactNode }[] = [
   { key: "following", label: "关注", icon: <UserRound className="size-4" /> },
   { key: "favorites", label: "收藏", icon: <Star className="size-4" /> },
   { key: "downloads", label: "下载", icon: <ArrowDownToLine className="size-4" /> },
-  { key: "history", label: "获取记录", icon: <History className="size-4" /> },
   { key: "settings", label: "设置", icon: <Settings className="size-4" /> },
   { key: "link", label: "链接下载", icon: <Link2 className="size-4" /> },
+  { key: "more", label: "更多", icon: <LayoutGrid className="size-4" /> },
 ]
 
 export function Sidebar({ active, onSelect, user }: SidebarProps) {
   const { state, toggleSidebar, isMobile, setOpenMobile } = useSidebar()
   const collapsed = state === "collapsed"
+  const desktopItems = menuItems.filter((item) => item.key !== "more")
+  const linkIndex = desktopItems.findIndex((item) => item.key === "link")
+  const settingsIndex = desktopItems.findIndex((item) => item.key === "settings")
+  if (linkIndex !== -1 && settingsIndex !== -1) {
+    ;[desktopItems[linkIndex], desktopItems[settingsIndex]] = [
+      desktopItems[settingsIndex],
+      desktopItems[linkIndex],
+    ]
+  }
+  const visibleItems = isMobile ? menuItems : desktopItems
 
   function handleSelect(key: MenuKey) {
     onSelect(key)
@@ -73,14 +84,14 @@ export function Sidebar({ active, onSelect, user }: SidebarProps) {
     <TooltipProvider delay={200}>
       <SidebarRoot collapsible="icon">
         {/* 用户信息 */}
-        <SidebarHeader className="border-b border-sidebar-border p-0 md:p-2">
+        <SidebarHeader className="border-b border-sidebar-border p-0 md:h-14 md:justify-center md:px-2 md:py-0">
           {user ? (
             <a
-              href={user.homepage || "#"}
+              href={user.homepage ? withDouyinUid(user.homepage, user.uid) : "#"}
               target="_blank"
               rel="noreferrer"
               title="打开抖音主页"
-              className="group flex min-w-0 items-center gap-3 rounded-none px-4 py-3 transition-colors hover:bg-sidebar-accent md:gap-2.5 md:rounded-lg md:p-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
+              className="group flex min-w-0 items-center gap-3 rounded-none px-4 py-3 outline-none transition-colors active:bg-transparent focus:bg-transparent focus-visible:outline-none md:gap-2.5 md:rounded-lg md:p-1.5 md:hover:bg-sidebar-accent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
             >
               <img
                 src={user.avatar}
@@ -109,7 +120,7 @@ export function Sidebar({ active, onSelect, user }: SidebarProps) {
           <SidebarGroup className="p-0 md:p-2">
             <SidebarGroupContent>
               <SidebarMenu className="gap-1.5 md:gap-1">
-                {menuItems.map((item) => {
+                {visibleItems.map((item) => {
                   const isActive = active === item.key
                   return (
                     <SidebarMenuItem key={item.key}>

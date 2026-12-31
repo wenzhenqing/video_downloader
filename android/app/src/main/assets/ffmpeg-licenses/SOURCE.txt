@@ -1,0 +1,10 @@
+Bundled FFmpeg executable for Android
+======================================
+
+Version: FFmpeg 8.1.3 (Android native binaries, release native-ffmpeg-8.1.3-r1)
+Source : https://github.com/mzgs/FFmpegX-Android/releases/tag/native-ffmpeg-8.1.3-r1
+Binaries: libffmpeg_exec.so (arm64-v8a, x86_64) packaged in jniLibs
+License: GPL v3 (built with GPL components; see license files in this directory)
+
+The exact source tarballs and build instructions are published with the
+upstream release (ffmpeg-android-sources.tar.gz).

@@ -19,6 +19,7 @@ export interface Video {
   duration: string
   author_nickname?: string
   author_id?: string
+  author_uid?: string
   author_homepage?: string
   author_avatar?: string
   is_top?: boolean
@@ -49,6 +50,7 @@ export interface Settings {
   has_write_permission: boolean
   permission_error: string | null
   is_android?: boolean
+  theme?: "light" | "dark"
 }
 
 export type FetchMode = "user" | "single"
@@ -69,6 +71,7 @@ export interface UserInfo {
   nickname?: string
   avatar?: string
   sec_uid?: string
+  uid?: string
   unique_id?: string
   homepage?: string
   signature?: string
@@ -78,6 +81,7 @@ export interface FollowingUser {
   nickname: string
   avatar: string
   sec_uid: string
+  uid?: string
   unique_id: string
   homepage: string
 }
@@ -138,3 +142,4 @@ export interface UrlDownloadTask {
   created_at: number
   finished_at: number
 }
+

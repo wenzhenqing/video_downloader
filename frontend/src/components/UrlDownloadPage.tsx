@@ -13,16 +13,20 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react"
 
-import { HeaderSlot } from "@/components/HeaderSlot"
+import { HeaderSlot, HeaderSubSlot } from "@/components/HeaderSlot"
+import { ListSearch, SearchEmpty } from "@/components/ListSearch"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ClearableInput } from "@/components/ui/clearable-input"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 
 import { api } from "@/lib/api"
+import { matchesKeyword } from "@/lib/search"
 import type { UrlDownloadTask, UrlProbeResult } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -110,7 +114,22 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
 
   const [tasks, setTasks] = useState<UrlDownloadTask[]>([])
   const [restoring, setRestoring] = useState(true)
+  const [keyword, setKeyword] = useState("")
+  const keywordText = keyword.trim()
+  const filteredTasks = keywordText
+    ? tasks.filter((task) =>
+        matchesKeyword(keywordText, [
+          task.file_name,
+          task.title,
+          task.url,
+          task.message,
+          task.status,
+          STATUS_LABEL[task.status],
+        ])
+      )
+    : tasks
 
+  const urlInputRef = useRef<HTMLInputElement>(null)
   const tasksRef = useRef<UrlDownloadTask[]>([])
   tasksRef.current = tasks
   const notifiedRef = useRef<Set<string>>(new Set())
@@ -297,10 +316,13 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
   const runningCount = tasks.length - finishedCount
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-3 pt-4 sm:px-5 sm:pt-5">
+    <div className="list-bottom-safe mx-auto w-full max-w-2xl px-3 pt-4 sm:px-5 sm:pt-5">
       {active && (
         <HeaderSlot>
-          <div className="flex w-full min-w-0 items-center gap-2">
+          <div className="flex h-11 w-full min-w-0 items-center justify-center pr-[3.25rem] md:hidden">
+            <h2 className="truncate text-base font-semibold">链接下载</h2>
+          </div>
+          <div className="hidden w-full min-w-0 items-center gap-2 md:flex">
             <h2 className="shrink-0 text-base font-semibold">链接下载</h2>
             {tasks.length > 0 && (
               <span className="truncate text-xs text-muted-foreground">
@@ -312,6 +334,19 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
             )}
           </div>
         </HeaderSlot>
+      )}
+
+      {active && tasks.length > 0 && (
+        <HeaderSubSlot>
+          <div className="flex min-w-0 items-center justify-center px-2 pb-2 md:hidden">
+            <span className="truncate text-center text-sm text-foreground">
+              {runningCount > 0
+                ? `正在处理 ${runningCount} 个`
+                : `共 ${tasks.length} 个任务`}
+              {finishedCount > 0 ? ` · 已结束 ${finishedCount} 个` : ""}
+            </span>
+          </div>
+        </HeaderSubSlot>
       )}
 
       {/* 链接输入 */}
@@ -326,19 +361,37 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
 
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Input
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value)
-                setProbe(null)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleStartDownload()
-              }}
-              placeholder="粘贴 M3U8 视频链接，例如 https://example.com/video/index.m3u8"
-              className="h-10 w-full text-[13px] sm:flex-1"
-              spellCheck={false}
-            />
+            <div className="relative w-full min-w-0 sm:flex-1">
+              <Input
+                ref={urlInputRef}
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value)
+                  setProbe(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleStartDownload()
+                }}
+                placeholder="粘贴 M3U8 视频链接，例如 https://example.com/video/index.m3u8"
+                className="h-10 w-full pr-10 text-[13px]"
+                spellCheck={false}
+              />
+              {url && (
+                <button
+                  type="button"
+                  aria-label="清空链接"
+                  title="清空链接"
+                  onClick={() => {
+                    setUrl("")
+                    setProbe(null)
+                    urlInputRef.current?.focus()
+                  }}
+                  className="absolute top-1/2 right-1.5 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
             <Button
               variant="outline"
               onClick={handleProbe}
@@ -352,14 +405,15 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Input
+            <ClearableInput
               value={filename}
               onChange={(e) => setFilename(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleStartDownload()
               }}
               placeholder="保存文件名（可选，默认自动识别，无需填写 .mp4）"
-              className="h-10 w-full text-[13px] sm:flex-1"
+              wrapperClassName="w-full min-w-0 sm:flex-1"
+              className="h-10 w-full text-[13px]"
               spellCheck={false}
             />
             <Button
@@ -390,10 +444,11 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
                   <label className="mb-1 block text-[11px] text-muted-foreground">
                     Referer（来源页地址，遇到 403 时填写）
                   </label>
-                  <Input
+                  <ClearableInput
                     value={referer}
                     onChange={(e) => setReferer(e.target.value)}
                     placeholder="例如 https://www.example.com/"
+                    wrapperClassName="w-full"
                     className="h-9 text-xs sm:h-8"
                     spellCheck={false}
                   />
@@ -402,10 +457,11 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
                   <label className="mb-1 block text-[11px] text-muted-foreground">
                     Cookie（需要登录/鉴权的视频可填写）
                   </label>
-                  <Input
+                  <ClearableInput
                     value={cookie}
                     onChange={(e) => setCookie(e.target.value)}
                     placeholder="从浏览器开发者工具复制 Cookie"
+                    wrapperClassName="w-full"
                     className="h-9 text-xs sm:h-8"
                     spellCheck={false}
                   />
@@ -486,6 +542,16 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
           )}
         </div>
 
+        {tasks.length > 0 && (
+          <ListSearch
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索文件名 / 链接 / 状态"
+            countText={keywordText ? `匹配 ${filteredTasks.length} / ${tasks.length} 个` : undefined}
+            className="mb-3"
+          />
+        )}
+
         {restoring && tasks.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
@@ -501,9 +567,11 @@ export function UrlDownloadPage({ active, onToast, onOpenDownloads }: UrlDownloa
               在上方粘贴 M3U8 链接，点击「开始下载」即可
             </p>
           </div>
+        ) : filteredTasks.length === 0 ? (
+          <SearchEmpty keyword={keyword} label="任务" className="py-8" />
         ) : (
           <div className="flex flex-col gap-2.5">
-            {tasks.map((task) => {
+            {filteredTasks.map((task) => {
               const isCompleted = task.status === "completed"
               const isError = task.status === "error"
               const percent = isError

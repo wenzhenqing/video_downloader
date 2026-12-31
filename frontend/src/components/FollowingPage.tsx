@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { motion } from "motion/react"
-import { ExternalLink, ListVideo, Loader2, RefreshCw, Search, UserRound, X } from "lucide-react"
+import { ExternalLink, ListVideo, Loader2, Search, UserRound } from "lucide-react"
 
-import { FetchAllButton } from "@/components/FetchAllButton"
-import { HeaderSlot } from "@/components/HeaderSlot"
+import { FeedHeader } from "@/components/FeedHeader"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { api } from "@/lib/api"
+import { matchesKeyword } from "@/lib/search"
+import { withDouyinUid } from "@/lib/utils"
 import type { FollowingUser } from "@/lib/types"
-import { cn } from "@/lib/utils"
 
 interface FollowingPageProps {
   active: boolean
@@ -19,6 +18,8 @@ interface FollowingPageProps {
 export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPageProps) {
   const [users, setUsers] = useState<FollowingUser[]>([])
   const [loading, setLoading] = useState(false)
+  // 增量刷新（只检查新增关注）：不清空已有列表
+  const [refreshing, setRefreshing] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [total, setTotal] = useState(0)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -31,13 +32,14 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
   const [allPaused, setAllPaused] = useState(false)
   const loaded = useRef(false)
   const loadingRef = useRef(false)
+  const refreshingRef = useRef(false)
   const maxTimeRef = useRef(0)
   const seenRef = useRef<Set<string>>(new Set())
   const fetchingAllRef = useRef(false)
   const cancelAllRef = useRef(false)
 
   const load = useCallback(
-    async (reset: boolean) => {
+    async (reset: boolean, notify = false) => {
       if (loadingRef.current || fetchingAllRef.current) return
       loadingRef.current = true
       setLoading(true)
@@ -66,6 +68,7 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
             (reset || fresh.length > 0)
           maxTimeRef.current = nextMaxTime
           setHasMore(more)
+          if (notify) onToast("刷新成功", "success")
         } else {
           onToast(data.message || "获取关注列表失败", "error")
           setHasMore(false)
@@ -103,6 +106,51 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
     return () => window.removeEventListener("scroll", onScroll)
   }, [active, hasMore, load])
 
+  // 刷新：只拉取第一页检查有没有新增关注。有新增则插到最前面，已有数据和顺序保留
+  async function handleRefresh() {
+    if (loadingRef.current || fetchingAllRef.current || refreshingRef.current) return
+    if (users.length === 0) {
+      load(true, true)
+      return
+    }
+    refreshingRef.current = true
+    setRefreshing(true)
+    try {
+      const data = await api.getFollowingList(0, 20)
+      if (!data.success || !data.users) {
+        onToast(data.message || "获取关注列表失败", "error")
+        return
+      }
+      const keyOf = (u: FollowingUser, i: number) => u.sec_uid || `${u.nickname}#${i}`
+      const existingKeys = new Set(users.map((u, i) => keyOf(u, i)))
+      const seenFresh = new Set<string>()
+      const fresh = data.users.filter((u, i) => {
+        const key = keyOf(u, i)
+        if (existingKeys.has(key) || seenFresh.has(key)) return false
+        seenFresh.add(key)
+        return true
+      })
+      if (fresh.length === 0) {
+        onToast("已是最新，没有新增关注", "success")
+        return
+      }
+      fresh.forEach((u) => {
+        if (u.sec_uid) seenRef.current.add(u.sec_uid)
+      })
+      setUsers((prev) => {
+        const prevKeys = new Set(prev.map((u, i) => keyOf(u, i)))
+        const add = fresh.filter((u, i) => !prevKeys.has(keyOf(u, i)))
+        return add.length > 0 ? [...add, ...prev] : prev
+      })
+      onToast(`发现 ${fresh.length} 位新关注`, "success")
+    } catch {
+      onToast("网络请求失败", "error")
+    } finally {
+      refreshingRef.current = false
+      setRefreshing(false)
+    }
+  }
+
   // 首屏内容不足一屏时自动继续加载，避免无法滚动触发下一页
   useEffect(() => {
     if (!active || !hasMore || loading) return
@@ -119,16 +167,12 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
       onToast("该用户没有主页链接", "error")
       return
     }
-    window.open(url, "_blank", "noopener,noreferrer")
+    window.open(withDouyinUid(url, user.uid), "_blank", "noopener,noreferrer")
   }
 
-  const q = keyword.trim().toLowerCase()
+  const q = keyword.trim()
   const filteredUsers = q
-    ? users.filter(
-        (user) =>
-          user.nickname.toLowerCase().includes(q) ||
-          (user.unique_id || "").toLowerCase().includes(q)
-      )
+    ? users.filter((user) => matchesKeyword(q, [user.nickname, user.unique_id, user.sec_uid]))
     : users
 
   useEffect(() => {
@@ -237,94 +281,42 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
     )
   }
 
+  const countText = fetchingAll
+    ? `正在获取 ${allProgress.loaded}${allProgress.total ? ` / ${allProgress.total}` : ""} 人`
+    : total > 0
+      ? `已加载 ${users.length} / 共 ${total} 人`
+      : `已加载 ${users.length} 人`
+
   return (
     <div>
-      {active && (
-        <HeaderSlot>
-          <div className="flex w-full min-w-0 items-center justify-between gap-2">
-            <div
-              className={cn(
-                "flex min-w-0 items-center gap-1.5 sm:gap-2",
-                searchOpen && "max-sm:hidden"
-              )}
-            >
-              <h2 className="shrink-0 text-base font-semibold">关注</h2>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title="刷新"
-                aria-label="刷新"
-                onClick={() => load(true)}
-                disabled={loading || fetchingAll}
-                className="shrink-0"
-              >
-                <RefreshCw className={cn("size-4", loading && !fetchingAll && "animate-spin")} />
-              </Button>
-              <span className="truncate text-xs text-muted-foreground">
-                {fetchingAll
-                  ? `正在获取 ${allProgress.loaded}${allProgress.total ? ` / ${allProgress.total}` : ""} 人`
-                  : total > 0
-                    ? `已加载 ${users.length} / 共 ${total} 人`
-                    : `已加载 ${users.length} 人`}
-              </span>
-              <FetchAllButton
-                fetching={fetchingAll}
-                done={allDone}
-                resumable={allPaused}
-                progressText={
-                  allProgress.total
-                    ? `(${allProgress.loaded}/${allProgress.total})`
-                    : `(${allProgress.loaded})`
-                }
-                onClick={fetchAll}
-                title={
-                  fetchingAll
-                    ? "点击停止获取全部"
-                    : allPaused || (users.length > 0 && !allDone)
-                      ? "从当前已加载的数据继续往下获取，不会清除已有数据"
-                      : "自动翻页获取全部关注用户"
-                }
-              />
-            </div>
-            <div
-              className={cn(
-                "flex shrink-0 items-center gap-1.5",
-                searchOpen && "max-sm:flex-1"
-              )}
-            >
-              <div
-                className={cn(
-                  "flex items-center overflow-hidden transition-all duration-300 ease-out",
-                  searchOpen
-                    ? "flex-1 opacity-100 sm:flex-none sm:w-64 md:w-72"
-                    : "w-0 opacity-0"
-                )}
-              >
-                <Input
-                  ref={searchInputRef}
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="搜索昵称 / 抖音号"
-                  tabIndex={searchOpen ? 0 : -1}
-                  className="h-8 min-w-0 flex-1 border-border text-xs selection:bg-accent selection:text-foreground focus:border-border focus:ring-0 focus-visible:border-border focus-visible:ring-0"
-                />
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title={searchOpen ? "关闭搜索" : "搜索关注"}
-                aria-label={searchOpen ? "关闭搜索" : "搜索关注"}
-                onClick={toggleSearch}
-                className={cn(searchOpen && "bg-accent text-foreground")}
-              >
-                {searchOpen ? <X className="size-4" /> : <Search className="size-4" />}
-              </Button>
-            </div>
-          </div>
-        </HeaderSlot>
-      )}
+      <FeedHeader
+        active={active}
+        title="关注"
+        placeholder="搜索昵称 / 抖音号"
+        keyword={keyword}
+        onKeywordChange={setKeyword}
+        searchOpen={searchOpen}
+        onToggleSearch={toggleSearch}
+        searchInputRef={searchInputRef}
+        refreshing={refreshing || (loading && !fetchingAll)}
+        refreshDisabled={loading || refreshing || fetchingAll}
+        onRefresh={handleRefresh}
+        countText={countText}
+        fetchAll={{
+          fetching: fetchingAll,
+          done: allDone,
+          resumable: allPaused,
+          progressText: allProgress.total
+            ? `(${allProgress.loaded}/${allProgress.total})`
+            : `(${allProgress.loaded})`,
+          onClick: fetchAll,
+          title: fetchingAll
+            ? "点击停止获取全部"
+            : allPaused || (users.length > 0 && !allDone)
+              ? "从当前已加载的数据继续往下获取，不会清除已有数据"
+              : "自动翻页获取全部关注用户",
+        }}
+      />
 
       {users.length === 0 && loading ? (
         <div className="flex flex-col items-center px-3 py-16 text-center text-muted-foreground sm:px-5">
@@ -339,25 +331,25 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
           <p className="text-sm text-muted-foreground">未找到匹配「{keyword}」的关注用户</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5 px-3 pt-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 px-3 pt-4 sm:grid-cols-2 sm:gap-2.5 sm:px-5 lg:grid-cols-3">
           {filteredUsers.map((user, i) => (
             <motion.div
               key={user.sec_uid || user.nickname + i}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.02 }}
-              className="flex items-center gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-accent"
+              transition={{ delay: (i % 20) * 0.015 }}
+              className="flex items-center gap-3.5 rounded-xl border border-border bg-card p-3.5 transition-colors hover:bg-accent sm:gap-3 sm:rounded-lg sm:p-3"
             >
               <div className="flex min-w-0 flex-1 items-center gap-3 pr-1">
                 <img
                   src={user.avatar}
                   alt={user.nickname}
-                  className="size-10 shrink-0 rounded-full border border-border object-cover"
+                  className="size-12 shrink-0 rounded-full border border-border object-cover sm:size-10"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium">{user.nickname}</div>
+                  <div className="truncate text-sm font-medium sm:text-[13px]">{user.nickname}</div>
                   {user.unique_id && (
-                    <div className="truncate text-[11px] text-muted-foreground">
+                    <div className="truncate text-xs text-muted-foreground sm:text-[11px]">
                       抖音号：{user.unique_id}
                     </div>
                   )}
@@ -370,9 +362,9 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
                 title="获取该用户作品"
                 aria-label="获取该用户作品"
                 onClick={() => onOpenWorks(user)}
-                className="shrink-0 border-primary/30 bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground"
+                className="size-10 shrink-0 border-primary/30 bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground sm:size-8"
               >
-                <ListVideo className="size-4" />
+                <ListVideo className="size-[18px] sm:size-4" />
               </Button>
               <Button
                 type="button"
@@ -381,9 +373,9 @@ export function FollowingPage({ active, onToast, onOpenWorks }: FollowingPagePro
                 title="打开抖音主页"
                 aria-label="打开抖音主页"
                 onClick={() => openHomepage(user)}
-                className="shrink-0 border-primary/30 bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground"
+                className="size-10 shrink-0 border-primary/30 bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground sm:size-8"
               >
-                <ExternalLink className="size-4" />
+                <ExternalLink className="size-[18px] sm:size-4" />
               </Button>
             </motion.div>
           ))}

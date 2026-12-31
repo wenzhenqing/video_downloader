@@ -29,10 +29,13 @@ def _apply_env(data_dir, frontend_dir, download_dir):
         os.environ.pop(key, None)
 
 
-def serve(port, data_dir, frontend_dir, download_dir):
+def serve(port, data_dir, frontend_dir, download_dir, ffmpeg_path=""):
     """阻塞运行 uvicorn（由 Kotlin 在后台线程调用）。"""
     global _server
     _apply_env(data_dir, frontend_dir, download_dir)
+    if ffmpeg_path:
+        # 指向 APK 内置的 Android 版 ffmpeg（解包在 nativeLibraryDir 中，可直接执行）
+        os.environ["FFMPEG_PATH"] = str(ffmpeg_path)
     try:
         import config  # noqa: F401  确保环境变量先生效
         import uvicorn

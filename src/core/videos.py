@@ -280,7 +280,7 @@ def parse_video_item(item, history):
         aweme_id = str(item.get("aweme_id", item.get("id", "")))
         if not aweme_id:
             return None
-        desc = item.get("desc", "") or "无标题"
+        desc = item.get("desc", "") or ""
         if len(desc) > 80:
             desc = desc[:80] + "..."
         video = item.get("video", {})
@@ -332,6 +332,7 @@ def parse_video_item(item, history):
             "duration": duration_str,
             "author_nickname": author_nickname,
             "author_id": author_id,
+            "author_uid": str(author.get("uid") or ""),
             "author_homepage": author_homepage,
             "author_avatar": author_avatar,
             "is_top": bool(item.get("is_top")),
@@ -399,6 +400,7 @@ def get_following_list(max_time=0, count=20):
             "nickname": nickname,
             "avatar": avatar,
             "sec_uid": user_sec_uid,
+            "uid": str(u.get("uid") or ""),
             "unique_id": unique_id,
             "homepage": "https://www.douyin.com/user/{}".format(user_sec_uid) if user_sec_uid else "",
         })
@@ -479,8 +481,17 @@ def get_user_videos_from_api(url_or_sec_uid, cursor=0):
     if cursor == 0:
         aweme_list, data = _fetch_first_page_with_pinned(sec_uid)
     else:
-        data = fetch_user_posts_page(sec_uid, cursor=cursor)
-        aweme_list = data.get("aweme_list", [])
+        # 抖音分页接口在频率过快或风控时会返回空列表 + has_more=0，
+        # 直接当成「没有更多」会导致前端误判已获取全部作品；这里重试几次再判定结束。
+        data = {}
+        aweme_list = []
+        for attempt in range(3):
+            data = fetch_user_posts_page(sec_uid, cursor=cursor)
+            aweme_list = data.get("aweme_list") or []
+            if aweme_list or data.get("has_more", 0) == 1:
+                break
+            if attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
     videos = _parse_page(aweme_list)
     has_more = data.get("has_more", 0) == 1
     next_cursor = data.get("max_cursor", 0)

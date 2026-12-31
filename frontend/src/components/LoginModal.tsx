@@ -151,16 +151,32 @@ export function LoginModal({
               www.douyin.com 请求的整行 Cookie，或「设置」里导出的 Cookie 串）；或直接导入
               cookies.json 文件。内容至少需包含 sessionid。
             </p>
-            <textarea
-              value={cookieText}
-              onChange={(e) => setCookieText(e.target.value)}
-              rows={5}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              placeholder="sessionid=...; ttwid=...; ... 或 JSON 文件内容"
-              className="mb-2 w-full resize-none rounded-lg border border-border bg-background p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/40"
-            />
+            <div className="relative mb-2">
+              <textarea
+                value={cookieText}
+                onChange={(e) => setCookieText(e.target.value)}
+                rows={5}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                placeholder="sessionid=...; ttwid=...; ... 或 JSON 文件内容"
+                className="w-full resize-none rounded-lg border border-border bg-background p-3 pr-9 font-mono text-[12px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/40"
+              />
+              {cookieText && (
+                <button
+                  type="button"
+                  aria-label="清空输入内容"
+                  title="清空"
+                  onClick={() => {
+                    setCookieText("")
+                    setImportError("")
+                  }}
+                  className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
             <input
               ref={fileInputRef}
               type="file"

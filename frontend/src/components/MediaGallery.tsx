@@ -42,11 +42,13 @@ function trackTransform(position: number, offset = 0) {
 
 function GalleryVideo({
   src,
+  poster,
   className,
   style,
   onError,
 }: {
   src: string
+  poster?: string
   className?: string
   style?: CSSProperties
   onError?: () => void
@@ -57,7 +59,7 @@ function GalleryVideo({
     const player = videoRef.current
     if (!player) return
 
-    player.load()
+    // 元素挂载时已按 src 开始加载，不再二次 load() 中断重新拉流
     player.play().catch(() => {
       // 浏览器拦截带声音的自动播放时，静音后再尝试自动播放
       player.muted = true
@@ -73,11 +75,13 @@ function GalleryVideo({
     <video
       ref={videoRef}
       src={src}
+      poster={poster}
       controls
+      controlsList="nodownload"
       autoPlay
       loop
       playsInline
-      preload="metadata"
+      preload="auto"
       onError={onError}
       style={style}
       className={className}
@@ -300,6 +304,7 @@ export function MediaGallery({
                     <GalleryVideo
                       key={`${item.src}-${i}`}
                       src={item.src}
+                      poster={item.thumbnail}
                       className={mediaClass}
                       style={mediaStyle}
                       onError={onError}

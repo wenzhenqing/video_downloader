@@ -212,7 +212,7 @@ adb install -r release/DouyinDownloader-Android-debug.apk
 - 依赖下载与 Gradle 构建首次较慢；`android/local.properties` 与 `android/app/build/` 等产物已加入 `.gitignore`。
 - 登录页由应用内 WebView 加载，若抖音对 WebView 环境出现验证码/风控，需要在登录页手动完成；Android 端没有桌面 Chrome/chromedriver。
 - 「粘贴 Cookie 导入」（Android 登录弹窗内）：在电脑浏览器登录 douyin.com，打开开发者工具 Network 复制任一 `www.douyin.com` 请求的整行 `Cookie`，点「读取剪贴板」或手动粘贴后「导入登录」。后端会解析并校验 `sessionid` 与账号有效性，校验失败时不会覆盖原有登录态。
-- M3U8（HLS）合并依赖 ffmpeg 二进制，APK 未内置 ffmpeg，因此链接下载中的 HLS 合并暂不可用（普通视频/图文下载不受影响）。
+- 链接下载（M3U8/HLS）依赖 ffmpeg 合并分片：APK 已内置 Android 版 ffmpeg 可执行文件（`arm64-v8a` / `x86_64`，以 `libffmpeg_exec.so` 形式放在 `jniLibs`，安装后从 `nativeLibraryDir` 执行），启动时通过 `FFMPEG_PATH` 传给后端；对应许可证文件打包在 APK 的 `ffmpeg-licenses` 资源目录中（预编译来源：`mzgs/FFmpegX-Android` 的 FFmpeg 8.1.3 Android 原生构建）。普通视频/图文下载不依赖 ffmpeg。
 - Android 端的数据文件（Cookie、历史、设置、日志）位于应用私有目录 `files/data`；「设置 -> 切换目录」在 Android 上不可用（目录固定）。
 
 ### 6. 运行 Android 模拟器（可选）
@@ -279,6 +279,7 @@ make clean
 2. 可选：点击「解析」查看标题、时长、分片数、清晰度与加密方式；如需自定义文件名可在「保存文件名」中填写（无需写 `.mp4`）。
 3. 点击「开始下载」，任务会经历「解析中 → 下载分片 → 合并转 MP4」，完成后自动保存为 `下载目录/链接下载/文件名.mp4`，并记入「获取记录」。
 4. 部分站点有防盗链或需要登录鉴权，可在「高级选项」中填写 Referer / Cookie；失败的链接可点击「重试」。
+
 
 ## 后端接口一览
 

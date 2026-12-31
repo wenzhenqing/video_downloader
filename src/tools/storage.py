@@ -57,6 +57,16 @@ def save_settings(settings):
     save_json(SETTINGS_FILE, settings)
 
 
+THEME_DEFAULT = "dark"
+VALID_THEMES = ("light", "dark")
+
+
+def get_theme():
+    """读取持久化的界面主题，非法/缺失时回退为深色"""
+    theme = load_settings().get("theme")
+    return theme if theme in VALID_THEMES else THEME_DEFAULT
+
+
 def get_downloaded_path(video_id, index=0):
     history = load_history()
     if video_id in history:

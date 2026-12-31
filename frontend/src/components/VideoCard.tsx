@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 
 import type { Video } from "@/lib/types"
-import { cn } from "@/lib/utils"
+import { cn, withDouyinUid } from "@/lib/utils"
 
 interface VideoCardProps {
   video: Video
@@ -43,7 +43,6 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
 
   return (
     <motion.div
-      layout
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       whileHover={{ y: -2 }}
@@ -170,7 +169,7 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
             </button>
             {video.author_homepage && (
               <a
-                href={video.author_homepage}
+                href={withDouyinUid(video.author_homepage, video.author_uid)}
                 target="_blank"
                 rel="noreferrer"
                 onClick={(e) => e.stopPropagation()}

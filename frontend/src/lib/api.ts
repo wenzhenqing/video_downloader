@@ -41,7 +41,10 @@ export const api = {
 
   downloadStatus(taskIds: string[]): Promise<{
     success: boolean
-    statuses: Record<string, { status: string; progress: number; message: string }>
+    statuses: Record<
+      string,
+      { status: string; progress: number; message: string; video_path?: string | null }
+    >
   }> {
     return request("/api/download_status", {
       method: "POST",
@@ -119,12 +122,28 @@ export const api = {
     })
   },
 
+  saveTheme(theme: "light" | "dark"): Promise<{ success: boolean; message?: string }> {
+    return request("/api/settings", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ theme }),
+    })
+  },
+
   browseFolder(): Promise<{ success: boolean; path?: string; message?: string }> {
     return request("/api/browse_folder", { method: "POST" })
   },
 
   openDownloads(): Promise<{ success: boolean }> {
     return request("/api/open_downloads", { method: "POST" })
+  },
+
+  openPath(path: string): Promise<{ success: boolean; message?: string }> {
+    return request("/api/open_path", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ path }),
+    })
   },
 
   clearHistory(): Promise<{ success: boolean; message: string }> {

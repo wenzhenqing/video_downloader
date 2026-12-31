@@ -17,6 +17,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -52,9 +55,18 @@ class MainActivity : Activity() {
         private const val BACKEND_TIMEOUT_MS = 60_000L
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        // 本地记录主题，启动加载页 / WebView 首帧背景与上次主题保持一致，避免浅色主题启动闪黑
+        private const val PREFS_NAME = "app_settings"
+        private const val KEY_DARK_MODE = "dark_mode"
+        private const val COLOR_DARK_BG = "#0B1220"
+        private const val COLOR_LIGHT_BG = "#FAFAFA"
     }
 
     private var webView: WebView? = null
+    // 状态栏高度（CSS px），由 WindowInsets 更新，通过 JS 桥接交给网页侧做上边距
+    private var statusBarHeightCss: Float = 0f
+    private var loadingView: View? = null
+    private var loadingDismissed = false
     private var loadingText: TextView? = null
     private var loadingSpinner: StartupSpinnerView? = null
     private var host: AndroidHost? = null
@@ -62,11 +74,16 @@ class MainActivity : Activity() {
     private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
     private var port: Int = 5001
     private var storageRequested = false
+    private var initialDarkMode: Boolean = true
     @Volatile
     private var currentDownloadDir: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initialDarkMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(KEY_DARK_MODE, true)
+        // 内容铺满整个屏幕（含状态栏后面的区域），顶部留白交给网页侧按状态栏高度预留
+        applyEdgeToEdge()
         if (!Python.isStarted()) {
             Python.start(AndroidPlatform(this))
         }
@@ -74,11 +91,13 @@ class MainActivity : Activity() {
         port = findFreePort()
 
         val root = FrameLayout(this)
-        // Android 15 强制全面屏（edge-to-edge），需要自己避开状态栏/刘海，否则页面顶部会被状态栏遮挡
+        // 顶部不再由原生加内边距：WebView 直接铺到状态栏后面，页面顶栏的玻璃背景可以延伸过去；
+        // 状态栏高度通过 JS 桥接同步给网页，由页面自己给顶部内容加上边距，避免被状态栏遮挡
         root.setOnApplyWindowInsetsListener { view, insets ->
             val left: Int
             val top: Int
             val right: Int
+            val bottom: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
@@ -86,6 +105,7 @@ class MainActivity : Activity() {
                 left = bars.left
                 top = bars.top
                 right = bars.right
+                bottom = bars.bottom
             } else {
                 @Suppress("DEPRECATION")
                 left = insets.systemWindowInsetLeft
@@ -93,18 +113,25 @@ class MainActivity : Activity() {
                 top = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION")
                 right = insets.systemWindowInsetRight
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
             }
-            // 底部不在这里加内边距：前端已用 env(safe-area-inset-bottom) 预留导航栏空间
-            view.setPadding(left, top, right, 0)
+            // 左右留给刘海/挖孔；Android 15 起底部导航栏由前端 env(safe-area-inset-bottom) 预留，
+            // 低版本仍在原生侧预留底部导航栏，避免底部 Tab 被系统手势条/按键栏压住
+            val bottomPad = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) 0 else bottom
+            view.setPadding(left, 0, right, bottomPad)
+            updateStatusBarHeight(top)
             insets
         }
-        val web = WebView(this).apply { setBackgroundColor(Color.parseColor("#0B1220")) }
+        val web = WebView(this).apply { setBackgroundColor(pageBackgroundColor()) }
         root.addView(web, FrameLayout.LayoutParams(MATCH, MATCH))
         val loading = buildLoadingView()
+        loadingView = loading
         root.addView(loading, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
-        root.requestApplyInsets()
+        applyStatusBarStyle(initialDarkMode)
         webView = web
+        root.requestApplyInsets()
 
         // 提前绑定 Python 桥接，供登录/设置等接口调用原生能力
         try {
@@ -120,6 +147,11 @@ class MainActivity : Activity() {
 
         val downloadDir = if (hasStorageAccess()) publicDownloadDir() else fallbackDownloadDir()
         currentDownloadDir = downloadDir
+        // 内置的 Android 版 ffmpeg 以原生库形式打包，安装时解包到 nativeLibraryDir，可直接执行
+        val ffmpegPath = File(applicationInfo.nativeLibraryDir, "libffmpeg_exec.so")
+            .takeIf { it.isFile }
+            ?.absolutePath
+            ?: ""
 
         Thread({
             try {
@@ -134,6 +166,7 @@ class MainActivity : Activity() {
                     dataDir().absolutePath,
                     frontendDir().absolutePath,
                     downloadDir.absolutePath,
+                    ffmpegPath,
                 )
             } catch (t: Throwable) {
                 Log.e(TAG, "failed to start python backend", t)
@@ -147,7 +180,8 @@ class MainActivity : Activity() {
                 if (ready) {
                     setupWebView(web)
                     web.loadUrl("http://127.0.0.1:$port/")
-                    loading.visibility = View.GONE
+                    // 加载页不在这里立即隐藏：此时 WebView 还没完成首帧绘制，
+                    // 提前隐藏会露出空白/浅色底色；等前端首帧就绪后通过 AndroidBridge.notifyReady() 关闭
                 } else {
                     loadingSpinner?.visibility = View.GONE
                     // 启动阶段不显示文案，仅失败时展示错误信息
@@ -160,11 +194,14 @@ class MainActivity : Activity() {
         }, "backend-wait").start()
     }
 
+    private fun pageBackgroundColor(): Int =
+        Color.parseColor(if (initialDarkMode) COLOR_DARK_BG else COLOR_LIGHT_BG)
+
     private fun buildLoadingView(): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0B1220"))
+            setBackgroundColor(pageBackgroundColor())
         }
         // 与 PC 端启动页一致的 12 叶片旋转图标，加载时不显示任何文案
         val spinner = StartupSpinnerView(this)
@@ -177,7 +214,7 @@ class MainActivity : Activity() {
         )
         val text = TextView(this).apply {
             this.text = "正在启动本地服务…"
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(Color.parseColor(if (initialDarkMode) "#E2E8F0" else "#334155"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
             setPadding(48, 32, 48, 0)
@@ -189,8 +226,89 @@ class MainActivity : Activity() {
         return box
     }
 
+    /** 隐藏启动加载页（只执行一次），等前端首帧绘制完成后再调用 */
+    private fun hideLoading() {
+        if (loadingDismissed) return
+        val view = loadingView ?: return
+        loadingDismissed = true
+        view.animate().alpha(0f).setDuration(180L).withEndAction {
+            view.visibility = View.GONE
+        }.start()
+    }
+
+    /** 开启全面屏：页面内容可以绘制到状态栏/导航栏后面（Android 15 起系统强制如此，低版本主动开启） */
+    @Suppress("DEPRECATION")
+    private fun applyEdgeToEdge() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+        // 状态栏透明，让页面内容在状态栏后面可见
+        window.statusBarColor = Color.TRANSPARENT
+    }
+
+    /** 跟随前端主题切换状态栏图标明暗：深色主题用浅色图标，浅色主题用深色图标 */
+    private fun applyStatusBarStyle(dark: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val controller: WindowInsetsController = window.insetsController ?: return
+            val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            controller.setSystemBarsAppearance(if (dark) 0 else light, light)
+        } else {
+            @Suppress("DEPRECATION")
+            val current = window.decorView.systemUiVisibility
+            @Suppress("DEPRECATION")
+            val light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (dark) current and light.inv() else current or light
+        }
+    }
+
+    /**
+     * 把状态栏高度（CSS px）同步给网页：页面顶栏会延伸到状态栏后面，
+     * 再用 --status-bar-height 作为上边距，避免标题/按钮被状态栏遮挡。
+     */
+    private fun updateStatusBarHeight(topPx: Int) {
+        val cssPx = topPx / resources.displayMetrics.density
+        if (cssPx == statusBarHeightCss) return
+        statusBarHeightCss = cssPx
+        val web = webView ?: return
+        val js = "document.documentElement.style.setProperty('--status-bar-height','${cssPx}px')"
+        web.post {
+            if (!isFinishing && !isDestroyed) web.evaluateJavascript(js, null)
+        }
+    }
+
+    /** 供网页侧调用的原生桥接：首帧就绪通知、状态栏高度与主题联动 */
+    private inner class AppBridge {
+        @JavascriptInterface
+        fun notifyReady() {
+            runOnUiThread { hideLoading() }
+        }
+
+        /** 状态栏高度（CSS px），网页侧用于给顶部内容预留上边距 */
+        @JavascriptInterface
+        fun getStatusBarHeight(): Float = statusBarHeightCss
+
+        /** 同步前端主题：dark=true 表示深色主题，状态栏图标用浅色；同时本地持久化供下次启动使用 */
+        @JavascriptInterface
+        fun setDarkMode(dark: Boolean) {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_DARK_MODE, dark)
+                .apply()
+            runOnUiThread { applyStatusBarStyle(dark) }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView(web: WebView) {
+        web.addJavascriptInterface(AppBridge(), "AndroidBridge")
         val settings = web.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -260,6 +378,14 @@ class MainActivity : Activity() {
                 openExternal(uri)
                 return true
             }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                // 兜底：前端若因脚本异常没上报就绪，页面加载完成后也关闭加载页，避免一直转圈
+                view?.postDelayed({
+                    if (!isFinishing && !isDestroyed) hideLoading()
+                }, 1500L)
+            }
         }
     }
 
@@ -303,8 +429,10 @@ class MainActivity : Activity() {
     /**
      * 把抖音网页链接转换为 App 深链：
      * - /video/{id}、/note/{id}（含 /share/ 前缀）→ snssdk1128://aweme/detail/{id}
-     * - /user/{sec_uid}（含 /share/ 前缀）→ snssdk1128://user/profile/{sec_uid}
-     * 短链（v.douyin.com）或其他页面无法解析出深链时返回 null，由调用方回退。
+     * - /user/{sec_uid}：主页深链需要数字 uid，网页链接只有 sec_uid，前端会在链接后附加
+     *   ?uid=xxx，据此拼出 snssdk1128://user/profile/{uid}；缺少 uid 时返回 null，由调用方
+     *   把原始 https 主页链接交给抖音 App（App Links），失败再回退系统浏览器。
+     * 短链（v.douyin.com）或其他页面无法解析出深链时也返回 null，由调用方回退。
      */
     private fun buildDouyinDeeplink(uri: Uri): String? {
         if (uri.scheme?.lowercase() == DOUYIN_SCHEME) return uri.toString()
@@ -324,9 +452,11 @@ class MainActivity : Activity() {
                     }
                 }
                 "user" -> {
-                    val secUid = segments.getOrNull(i + 1)
-                    if (!secUid.isNullOrBlank()) {
-                        return "$DOUYIN_SCHEME://user/profile/$secUid?refer=web"
+                    // 主页深链参数是数字 uid（传 sec_uid 只会停在空白主页），优先取前端附加的 ?uid=
+                    val uidParam = uri.getQueryParameter("uid")?.trim().orEmpty()
+                    val uid = if (uidParam.isNotEmpty()) uidParam else segments.getOrNull(i + 1)?.trim().orEmpty()
+                    if (uid.isNotEmpty() && uid.all { it.isDigit() }) {
+                        return "$DOUYIN_SCHEME://user/profile/$uid?refer=web&needlaunchlog=1"
                     }
                 }
             }
@@ -359,11 +489,28 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val web = webView
-        if (web != null && web.canGoBack()) {
-            web.goBack()
-        } else {
-            super.onBackPressed()
+        if (web == null) {
+            exitFromBack()
+            return
         }
+        // 先交给网页侧处理：关闭播放页 / 应用内返回上一页；返回 false 表示已在最外层，退出 App
+        web.evaluateJavascript(
+            "(function(){try{return window.__handleAndroidBack?window.__handleAndroidBack():null}catch(e){return null}})()"
+        ) { result ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            when (result) {
+                "true" -> Unit
+                "false" -> exitFromBack()
+                else -> {
+                    if (web.canGoBack()) web.goBack() else exitFromBack()
+                }
+            }
+        }
+    }
+
+    private fun exitFromBack() {
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     // ---------- 登录 WebView 回调 ----------

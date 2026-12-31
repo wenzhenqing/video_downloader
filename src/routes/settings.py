@@ -9,7 +9,9 @@ from fastapi import APIRouter, Request
 
 from config import IS_ANDROID
 from tools.storage import (
+    VALID_THEMES,
     get_download_dir,
+    get_theme,
     load_settings,
     save_history,
     save_settings,
@@ -30,6 +32,7 @@ def get_settings():
         "has_write_permission": can_write,
         "permission_error": error_msg if not can_write else None,
         "is_android": IS_ANDROID,
+        "theme": get_theme(),
     }
 
 
@@ -57,6 +60,11 @@ async def update_settings(request: Request):
             settings["download_dir"] = dir_path
         else:
             settings.pop("download_dir", None)
+    if "theme" in data:
+        theme = data["theme"]
+        if theme not in VALID_THEMES:
+            return {"success": False, "message": "无效的主题设置"}
+        settings["theme"] = theme
     save_settings(settings)
     return {"success": True, "current_dir": str(get_download_dir())}
 
@@ -102,6 +110,37 @@ def open_downloads():
         if not os.path.exists(path):
             path = os.path.dirname(path)
         subprocess.Popen('explorer "{}"'.format(path))
+        return {"success": True}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
+
+
+@router.post("/api/open_path")
+async def open_path(request: Request):
+    """打开文件所在位置：桌面端在资源管理器中选中该文件，Android 端在文件管理中定位到文件所在文件夹"""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    raw_path = str(data.get("path") or "").strip()
+    if not raw_path:
+        return {"success": False, "message": "缺少文件路径"}
+    target = Path(raw_path)
+    if not target.exists():
+        return {"success": False, "message": "文件不存在或已被移动"}
+    folder = target if target.is_dir() else target.parent
+    if IS_ANDROID:
+        try:
+            import android_bridge
+
+            return android_bridge.open_folder(str(folder))
+        except Exception as e:
+            return {"success": False, "message": str(e)}
+    try:
+        if target.is_file():
+            subprocess.Popen('explorer /select,"{}"'.format(str(target)))
+        else:
+            subprocess.Popen('explorer "{}"'.format(str(folder)))
         return {"success": True}
     except Exception as e:
         return {"success": False, "message": str(e)}

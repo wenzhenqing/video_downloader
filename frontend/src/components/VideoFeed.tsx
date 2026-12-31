@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { Download, Loader2, RefreshCw } from "lucide-react"
+import { Download, Loader2 } from "lucide-react"
 
-import { FetchAllButton } from "@/components/FetchAllButton"
-import { HeaderSlot } from "@/components/HeaderSlot"
+import { FeedHeader } from "@/components/FeedHeader"
+import { SearchEmpty } from "@/components/ListSearch"
 import { VideoCard } from "@/components/VideoCard"
 import { Button } from "@/components/ui/button"
 
+import { matchesKeyword } from "@/lib/search"
 import type { Video } from "@/lib/types"
-import { cn } from "@/lib/utils"
 
 interface VideoFeedProps {
   active: boolean
@@ -54,6 +54,8 @@ export function VideoFeed({
 }: VideoFeedProps) {
   const [videos, setVideos] = useState<Video[]>([])
   const [loading, setLoading] = useState(false)
+  // 增量刷新（只检查新增视频）：不清空已有列表
+  const [refreshing, setRefreshing] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [total, setTotal] = useState(0)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -62,12 +64,35 @@ export function VideoFeed({
   const [allDone, setAllDone] = useState(false)
   // 中途取消/失败后保留进度，按钮显示「继续获取」并从断点续拉
   const [allPaused, setAllPaused] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [keyword, setKeyword] = useState("")
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const keywordText = keyword.trim()
+  const filteredVideos = keywordText
+    ? videos.filter((v) =>
+        matchesKeyword(keywordText, [v.title, v.author_nickname, v.id, v.publish_time])
+      )
+    : videos
   const loaded = useRef(false)
   const loadingRef = useRef(false)
+  const refreshingRef = useRef(false)
   const cursorRef = useRef(0)
   const fetchingAllRef = useRef(false)
   const cancelAllRef = useRef(false)
   const allSeenRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus()
+  }, [searchOpen])
+
+  function toggleSearch() {
+    if (searchOpen) {
+      setKeyword("")
+      setSearchOpen(false)
+    } else {
+      setSearchOpen(true)
+    }
+  }
 
   const load = useCallback(
     async (reset: boolean) => {
@@ -155,14 +180,41 @@ export function VideoFeed({
     await onDownloadVideos(selectable)
   }
 
-  function handleRefresh() {
-    if (fetchingAllRef.current) return
-    setSelectedIds(new Set())
-    setAllDone(false)
-    setAllPaused(false)
-    setAllProgress({ loaded: 0, total: 0 })
-    cursorRef.current = 0
-    load(true)
+  // 刷新：只拉取第一页检查有没有新增视频。有新增则插到最前面，已有数据和顺序保留
+  async function handleRefresh() {
+    if (fetchingAllRef.current || loadingRef.current || refreshingRef.current) return
+    if (videos.length === 0) {
+      cursorRef.current = 0
+      load(true)
+      return
+    }
+    refreshingRef.current = true
+    setRefreshing(true)
+    try {
+      const data = await fetchPage(0, 18)
+      if (!data.success || !data.videos) {
+        onToast(data.message || errorText, "error")
+        return
+      }
+      const existingIds = new Set(videos.map((v) => v.id))
+      const fresh = data.videos.filter((v) => !existingIds.has(v.id))
+      if (fresh.length === 0) {
+        onToast("已是最新，没有新增视频", "success")
+        return
+      }
+      fresh.forEach((v) => allSeenRef.current.add(v.id))
+      setVideos((prev) => {
+        const seen = new Set(prev.map((v) => v.id))
+        const add = fresh.filter((v) => !seen.has(v.id))
+        return add.length > 0 ? [...add, ...prev] : prev
+      })
+      onToast(`发现 ${fresh.length} 个新视频`, "success")
+    } catch {
+      onToast("网络请求失败", "error")
+    } finally {
+      refreshingRef.current = false
+      setRefreshing(false)
+    }
   }
 
   async function fetchAll() {
@@ -248,80 +300,72 @@ export function VideoFeed({
     }
   }
 
+  const countText = fetchingAll
+    ? `正在获取 ${allProgress.loaded}${allProgress.total ? ` / ${allProgress.total}` : ""} 个`
+    : total > 0
+      ? `已加载 ${videos.length} / 共 ${total} 个`
+      : `已加载 ${videos.length} 个`
+
   return (
     <div>
-      {active && (
-        <HeaderSlot>
-          <div className="flex w-max min-w-full items-center justify-between gap-2 md:w-full">
-            <div className="flex shrink-0 items-center gap-2">
-              <h2 className="shrink-0 text-base font-semibold">{title}</h2>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title="刷新"
-                aria-label="刷新"
-                onClick={handleRefresh}
-                disabled={loading || fetchingAll}
-                className="shrink-0"
-              >
-                <RefreshCw className={cn("size-4", loading && !fetchingAll && "animate-spin")} />
-              </Button>
-              <span className="truncate text-xs text-muted-foreground">
-                {fetchingAll
-                  ? `正在获取 ${allProgress.loaded}${allProgress.total ? ` / ${allProgress.total}` : ""} 个`
-                  : total > 0
-                    ? `已加载 ${videos.length} / 共 ${total} 个`
-                    : `已加载 ${videos.length} 个`}
-              </span>
-              <FetchAllButton
-                fetching={fetchingAll}
-                done={allDone}
-                resumable={allPaused}
-                progressText={
-                  allProgress.total
-                    ? `(${allProgress.loaded}/${allProgress.total})`
-                    : `(${allProgress.loaded})`
-                }
-                onClick={fetchAll}
-                title={
-                  fetchingAll
-                    ? "点击停止获取全部"
-                    : allPaused || (videos.length > 0 && !allDone)
-                      ? "从当前已加载的数据继续往下获取，不会清除已有数据"
-                      : "自动翻页获取全部视频"
-                }
-              />
-            </div>
-            {selectedIds.size > 0 && (
-              <Button
-                size="sm"
-                variant="success"
-                onClick={downloadSelected}
-                disabled={fetchingAll}
-                className="hidden shrink-0 md:inline-flex"
-              >
-                <Download className="size-4" />
-                下载选中 ({selectedIds.size})
-              </Button>
-            )}
-          </div>
-        </HeaderSlot>
-      )}
+      <FeedHeader
+        active={active}
+        title={title}
+        placeholder={`搜索${title}作品标题 / 作者 / 日期`}
+        keyword={keyword}
+        onKeywordChange={setKeyword}
+        searchOpen={searchOpen}
+        onToggleSearch={toggleSearch}
+        searchInputRef={searchInputRef}
+        refreshing={refreshing || (loading && !fetchingAll)}
+        refreshDisabled={loading || refreshing || fetchingAll}
+        onRefresh={handleRefresh}
+        countText={countText}
+        fetchAll={{
+          fetching: fetchingAll,
+          done: allDone,
+          resumable: allPaused,
+          progressText: allProgress.total
+            ? `(${allProgress.loaded}/${allProgress.total})`
+            : `(${allProgress.loaded})`,
+          onClick: fetchAll,
+          title: fetchingAll
+            ? "点击停止获取全部"
+            : allPaused || (videos.length > 0 && !allDone)
+              ? "从当前已加载的数据继续往下获取，不会清除已有数据"
+              : "自动翻页获取全部视频",
+        }}
+        extraDesktopAction={
+          selectedIds.size > 0 ? (
+            <Button
+              size="sm"
+              variant="success"
+              onClick={downloadSelected}
+              disabled={fetchingAll}
+              className="hidden shrink-0 md:inline-flex"
+            >
+              <Download className="size-4" />
+              下载选中 ({selectedIds.size})
+            </Button>
+          ) : null
+        }
+      />
 
       {/* 移动端：选中后在底部悬浮展示下载按钮 */}
       {selectedIds.size > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
-          <Button
-            size="lg"
-            variant="success"
-            onClick={downloadSelected}
-            disabled={fetchingAll}
-            className="pointer-events-auto h-11 w-full max-w-xs gap-1.5 rounded-full text-sm shadow-lg shadow-black/30"
-          >
-            <Download className="size-4" />
-            下载选中 ({selectedIds.size})
-          </Button>
+        <div className="pointer-events-none fixed inset-0 z-30 md:hidden">
+          <div className="absolute inset-x-0 bottom-[calc(0.25rem+env(safe-area-inset-bottom))] flex justify-center px-4">
+            <Button
+              size="lg"
+              variant="success"
+              onClick={downloadSelected}
+              disabled={fetchingAll}
+              className="pointer-events-auto h-11 w-full max-w-xs gap-1.5 rounded-full text-sm"
+            >
+              <Download className="size-4" />
+              下载选中 ({selectedIds.size})
+            </Button>
+          </div>
         </div>
       )}
 
@@ -336,9 +380,11 @@ export function VideoFeed({
           <h2 className="mb-2 text-base font-medium text-muted-foreground sm:text-lg">{emptyTitle}</h2>
           <p className="text-xs text-muted-foreground/70 sm:text-sm">{emptyText}</p>
         </div>
+      ) : filteredVideos.length === 0 ? (
+        <SearchEmpty keyword={keyword} label="作品" />
       ) : (
-        <div className="grid grid-cols-2 gap-1.5 px-3 pt-4 sm:grid-cols-3 sm:px-5 md:grid-cols-4 lg:grid-cols-5">
-          {videos.map((raw) => {
+        <div className="list-bottom-safe grid grid-cols-2 gap-1.5 px-3 pt-3 sm:grid-cols-3 sm:px-5 md:grid-cols-4 lg:grid-cols-5">
+          {filteredVideos.map((raw) => {
             const video =
               !raw.downloaded && downloadedMap[raw.id]
                 ? { ...raw, downloaded: true, download_time: downloadedMap[raw.id] }

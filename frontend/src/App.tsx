@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
+import type { Swiper as SwiperClass } from "swiper"
 
 import { Header } from "@/components/Header"
 import { HeaderSlotProvider } from "@/components/HeaderSlot"
@@ -6,20 +8,26 @@ import { Sidebar, type MenuKey } from "@/components/Sidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { FetchPage } from "@/components/FetchPage"
 import { FavoritesPage } from "@/components/FavoritesPage"
-import { HistoryPage } from "@/components/HistoryPage"
 import { SettingsPage } from "@/components/SettingsPage"
 import { UrlDownloadPage } from "@/components/UrlDownloadPage"
 import { LikesPage } from "@/components/LikesPage"
 import { FollowingPage } from "@/components/FollowingPage"
 import { DownloadPanel } from "@/components/DownloadPanel"
 import { DownloadsPage } from "@/components/DownloadsPage"
+import { MobileTabBar } from "@/components/MobileTabBar"
+import { MobileRootCarousel } from "@/components/MobileRootCarousel"
+import { MorePage } from "@/components/MorePage"
 import { VideoPreview } from "@/components/VideoPreview"
 import { LoadingOverlay } from "@/components/LoadingOverlay"
+import { BackToTopButton } from "@/components/BackToTopButton"
 import { Toaster, toast } from "@/components/ui/toast"
 import { LoginModal } from "@/components/LoginModal"
 
 import { useTheme } from "@/hooks/useTheme"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { api } from "@/lib/api"
+import { getPageScrollEl } from "@/lib/page-scroll"
+import { cn } from "@/lib/utils"
 import type { Favorite, FetchMode, FollowingUser, UserInfo, Video } from "@/lib/types"
 
 interface Task {
@@ -28,43 +36,66 @@ interface Task {
   status: string
   progress: number
   message: string
+  /** 下载完成后的文件绝对路径（由后端任务状态返回） */
+  video_path?: string | null
 }
 
 const MENU_KEYS: MenuKey[] = [
   "fetch",
   "favorites",
   "downloads",
-  "history",
   "settings",
   "likes",
   "following",
   "link",
+  "more",
 ]
+
+// 最外层页面（底部 Tab / 侧边栏顶层入口），在这些页面按返回键才退出 App
+const ROOT_MENUS: MenuKey[] = ["more", "downloads", "settings"]
 
 const ACTIVE_MENU_STORAGE_KEY = "active-menu"
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "sidebar-collapsed"
-const authorHomepageCache = new Map<string, string>()
+const MOBILE_MEDIA_QUERY = "(max-width: 767px)"
 
 function readSidebarOpen(): boolean {
   if (typeof window === "undefined") return true
   return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) !== "true"
 }
 
+// 比较用户主页链接时忽略首尾空格与末尾斜杠
+const normalizeUserUrl = (value: string) => value.trim().replace(/\/+$/, "")
+
 function readInitialMenu(): MenuKey {
-  if (typeof window === "undefined") return "fetch"
+  if (typeof window === "undefined") return "more"
   const fromHash = window.location.hash.replace(/^#\/?/, "")
-  if ((MENU_KEYS as string[]).includes(fromHash)) return fromHash as MenuKey
   const saved = window.localStorage.getItem(ACTIVE_MENU_STORAGE_KEY)
-  if (saved && (MENU_KEYS as string[]).includes(saved)) return saved as MenuKey
+  const validHash = (MENU_KEYS as string[]).includes(fromHash) ? (fromHash as MenuKey) : null
+  const validSaved = saved && (MENU_KEYS as string[]).includes(saved) ? (saved as MenuKey) : null
+
+  // 移动端保持原逻辑：首页是「更多」入口页，fetch 属于内层页面
+  if (window.matchMedia(MOBILE_MEDIA_QUERY).matches) {
+    if (fromHash === "fetch") return "more"
+    if (validHash) return validHash
+    if (saved === "fetch") return "more"
+    if (validSaved) return validSaved
+    return "more"
+  }
+
+  // PC 端：首次打开（无 hash 记录）直接进入 #fetch 首页；地址栏 #fetch 也直接进入获取作品页
+  if (validHash) return validHash
+  if (validSaved) return validSaved === "more" ? "fetch" : validSaved
   return "fetch"
 }
 
 export default function App() {
   const { theme, toggleTheme } = useTheme()
+  const isMobile = useIsMobile()
 
   const [activeMenu, setActiveMenu] = useState<MenuKey>(readInitialMenu)
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen)
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null)
+  const [headerSubSlot, setHeaderSubSlot] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(!sidebarOpen))
@@ -86,13 +117,144 @@ export default function App() {
     }
   }, [activeMenu])
 
-  function switchMenu(key: MenuKey) {
-    if (key !== activeMenu) {
-      scrollPositions.current[activeMenu] = window.scrollY
+  const activeMenuRef = useRef(activeMenu)
+  activeMenuRef.current = activeMenu
+  const navStackRef = useRef<MenuKey[]>([activeMenu])
+  const navTransitionTokenRef = useRef(0)
+  const rootSwiperRef = useRef<SwiperClass | null>(null)
+
+  type NavDirection = "forward" | "back" | "tab"
+
+  function commitMenu(key: MenuKey) {
+    if (key !== activeMenuRef.current) {
+      scrollPositions.current[activeMenuRef.current] = window.scrollY
       pendingScrollTop.current = scrollPositions.current[key] ?? 0
       setActiveMenu(key)
     }
     setVisitedMenus((prev) => (prev.has(key) ? prev : new Set(prev).add(key)))
+  }
+
+  // 启动一次 View Transition，并记录 token 用于并发切换时只清理最新一次过渡的标记属性
+  function startNavTransition(
+    commit: () => void,
+    direction: NavDirection
+  ): { token: number; finished: Promise<void> } | null {
+    const startViewTransition = (
+      document as Document & {
+        startViewTransition?: (callback: () => void) => { finished: Promise<void> }
+      }
+    ).startViewTransition
+    if (typeof startViewTransition !== "function") return null
+    const token = ++navTransitionTokenRef.current
+    const root = document.documentElement
+    root.dataset.navDirection = direction
+    const transition = startViewTransition.call(document, () => {
+      flushSync(commit)
+    })
+    const finished = transition.finished
+      .catch(() => {})
+      .finally(() => {
+        if (navTransitionTokenRef.current === token) {
+          delete root.dataset.navDirection
+        }
+      })
+    return { token, finished }
+  }
+
+  function goToMenu(key: MenuKey, direction: NavDirection = "forward") {
+    if (key === activeMenuRef.current) {
+      commitMenu(key)
+      return
+    }
+    const isMobileViewport = window.matchMedia("(max-width: 767px)").matches
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (!isMobileViewport || reduceMotion) {
+      commitMenu(key)
+      return
+    }
+    // 移动端页面切换：优先用 View Transitions 实现原生式的进入/退出滑动过渡
+    if (startNavTransition(() => commitMenu(key), direction)) return
+    // 旧 WebView 不支持 View Transitions 时，对主内容区做进入动画兜底
+    commitMenu(key)
+    const main = document.querySelector("main")
+    if (main && typeof main.animate === "function") {
+      const frames: Keyframe[] =
+        direction === "forward"
+          ? [{ transform: "translateX(100%)" }, { transform: "translateX(0)" }]
+          : direction === "back"
+            ? [
+                { transform: "translateX(-25%)", opacity: 0.85 },
+                { transform: "translateX(0)", opacity: 1 },
+              ]
+            : [{ opacity: 0 }, { opacity: 1 }]
+      main.animate(frames, {
+        duration: 280,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      })
+    }
+  }
+
+  // 普通页面跳转：压入页面栈，返回键时回到上一页
+  function switchMenu(key: MenuKey) {
+    if (key !== activeMenuRef.current) {
+      const stack = navStackRef.current
+      if (stack[stack.length - 1] !== key) stack.push(key)
+    }
+    goToMenu(key, "forward")
+  }
+
+  // 切换最外层页面：重置页面栈，避免返回键在 Tab 之间来回跳
+  function switchRootMenu(key: MenuKey, direction: NavDirection = "tab") {
+    navStackRef.current = [key]
+    goToMenu(key, direction)
+  }
+
+  // 轮播翻页（手势拖动或点击 Tab）：只切换激活页与页面挂载状态。
+  // 移动端轮播内每页各自独立滚动，不需要也不应改动窗口滚动位置
+  function handleCarouselSlideChange(key: MenuKey) {
+    navStackRef.current = [key]
+    if (key === activeMenuRef.current) return
+    pendingScrollTop.current = null
+    activeMenuRef.current = key
+    setActiveMenu(key)
+    setVisitedMenus((prev) => (prev.has(key) ? prev : new Set(prev).add(key)))
+  }
+
+  // 底部 Tab 切换：移动端由根页面轮播接管，点击后像轮播图一样滑到目标页
+  // （跨多个 Tab 时会连续滑过中间的页面）
+  function switchTab(key: MenuKey) {
+    if (key === activeMenuRef.current) return
+    const toIdx = ROOT_MENUS.indexOf(key)
+    const swiper = rootSwiperRef.current
+    const isMobileViewport = window.matchMedia("(max-width: 767px)").matches
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (
+      isMobileViewport &&
+      ROOT_MENUS.includes(activeMenuRef.current) &&
+      toIdx >= 0 &&
+      swiper
+    ) {
+      navStackRef.current = [key]
+      const distance = Math.max(1, Math.abs(toIdx - swiper.activeIndex))
+      // 每多跨一页多给一点时间，整体仍像一次连续滑动
+      swiper.slideTo(toIdx, reduceMotion ? 0 : 300 + Math.min(distance - 1, 1) * 140)
+      return
+    }
+    const fromIdx = ROOT_MENUS.indexOf(activeMenuRef.current)
+    const dir: NavDirection =
+      fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx
+        ? toIdx > fromIdx
+          ? "forward"
+          : "back"
+        : "tab"
+    navStackRef.current = [key]
+    goToMenu(key, dir)
+  }
+
+  // 当前页面的容器类名：非当前页隐藏
+  const pageClass = (key: MenuKey, extra?: string) => {
+    if (activeMenu !== key) return "hidden"
+    return cn(extra)
   }
 
   // 切换菜单后恢复该页面之前的滚动位置
@@ -113,6 +275,7 @@ export default function App() {
   const [currentUrl, setCurrentUrl] = useState("")
   const [hasMore, setHasMore] = useState(false)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const loadingMoreRef = useRef(false)
   const [fetchingAll, setFetchingAll] = useState(false)
   // 获取全部中途取消/失败后保留断点，按钮显示「继续获取」
   const [fetchAllPaused, setFetchAllPaused] = useState(false)
@@ -134,8 +297,42 @@ export default function App() {
 
   const [loading, setLoading] = useState(false)
   const [loadingText, setLoadingText] = useState("")
+  // 增量刷新（只检查新增作品）：不显示全屏加载层、不清空当前列表
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshingRef = useRef(false)
 
   const [previewVideo, setPreviewVideo] = useState<Video | null>(null)
+  const previewVideoRef = useRef<Video | null>(null)
+  previewVideoRef.current = previewVideo
+
+  // Android 实体返回键：优先关闭播放页 / 应用内返回上一页，最外层才交给原生退出
+  useEffect(() => {
+    window.__handleAndroidBack = () => {
+      if (window.history.state?.mobilePlayer) {
+        window.history.back()
+        return true
+      }
+      if (previewVideoRef.current) {
+        setPreviewVideo(null)
+        return true
+      }
+      const stack = navStackRef.current
+      if (stack.length > 1) {
+        stack.pop()
+        goToMenu(stack[stack.length - 1], "back")
+        return true
+      }
+      if (!ROOT_MENUS.includes(activeMenuRef.current)) {
+        navStackRef.current = ["more"]
+        goToMenu("more", "back")
+        return true
+      }
+      return false
+    }
+    return () => {
+      delete window.__handleAndroidBack
+    }
+  }, [])
 
   // 用户登录态
   const [user, setUser] = useState<UserInfo | null>(null)
@@ -210,11 +407,16 @@ export default function App() {
     checkAuth()
   }, [checkAuth])
 
-  // 识别运行平台：Android 端才显示“粘贴 Cookie 导入”兜底入口
+  // 识别运行平台：Android 端显示“粘贴 Cookie 导入”兜底入口
   useEffect(() => {
     api
       .getPlatform()
-      .then((data) => setIsAndroid(data.platform === "android"))
+      .then((data) => {
+        const android = data.platform === "android"
+        setIsAndroid(android)
+        // 在根节点标记平台，供 CSS 针对 Android WebView 做样式适配（如 toast 高度）
+        document.documentElement.classList.toggle("platform-android", android)
+      })
       .catch(() => {
         /* ignore */
       })
@@ -341,9 +543,9 @@ export default function App() {
         // 清除页面缓存，避免切换账号后看到上一个账号的数据
         scrollPositions.current = {}
         pendingScrollTop.current = null
-        setVisitedMenus(new Set<MenuKey>(["fetch"]))
+        setVisitedMenus(new Set<MenuKey>(["more"]))
         setCacheVersion((v) => v + 1)
-        switchMenu("fetch")
+        switchRootMenu("more", "back")
         window.scrollTo(0, 0)
         setLoginOpen(true)
       } else {
@@ -359,24 +561,29 @@ export default function App() {
   function handleSwitchUser() {
     // 切换用户 = 退出登录后重新弹登录框
     setLoginOpen(true)
-    switchMenu("settings")
+    switchRootMenu("settings")
   }
 
   // ===== 核心获取逻辑 =====
+  // 清空当前获取结果并作废所有未完成的请求，避免切换用户 / 模式时旧数据残留
+  const resetFetchResults = useCallback(() => {
+    fetchTokenRef.current += 1
+    fetchAllCancelRef.current = true
+    fetchAllResumeRef.current = null
+    setFetchingAll(false)
+    setFetchAllPaused(false)
+    setVideos([])
+    setSelectedIds(new Set())
+    setCurrentUrl("")
+    setCurrentCursor(0)
+    setHasMore(false)
+  }, [])
+
   const doFetch = useCallback(
     async (fetchUrl: string, cursor: number, mode: FetchMode) => {
       // 新的一次获取（cursor=0）时作废旧请求，并立即清空上一个用户的作品
-      const token = cursor === 0 ? ++fetchTokenRef.current : fetchTokenRef.current
-      if (cursor === 0) {
-        fetchAllCancelRef.current = true
-        fetchAllResumeRef.current = null
-        setFetchAllPaused(false)
-        setVideos([])
-        setSelectedIds(new Set())
-        setCurrentUrl("")
-        setCurrentCursor(0)
-        setHasMore(false)
-      }
+      if (cursor === 0) resetFetchResults()
+      const token = fetchTokenRef.current
       setLoading(true)
       setLoadingText(
         mode === "single"
@@ -395,7 +602,11 @@ export default function App() {
             setSelectedIds(new Set())
             setCurrentUrl(fetchUrl)
           } else {
-            setVideos((prev) => [...prev, ...data.videos!])
+            setVideos((prev) => {
+              const seen = new Set(prev.map((v) => v.id))
+              const fresh = data.videos!.filter((v) => !seen.has(v.id))
+              return fresh.length > 0 ? [...prev, ...fresh] : prev
+            })
             // 暂停期间滚动加载了更多：同步进断点，保证继续获取时不丢数据
             if (fetchAllResumeRef.current) {
               const r = fetchAllResumeRef.current
@@ -407,9 +618,6 @@ export default function App() {
           }
           setCurrentCursor(data.cursor || 0)
           setHasMore(data.has_more || false)
-          if (cursor !== 0 && !data.has_more) {
-            showToast("已加载全部作品", "success")
-          }
         } else {
           showToast(data.message || "获取失败", "error")
         }
@@ -419,8 +627,50 @@ export default function App() {
         if (token === fetchTokenRef.current) setLoading(false)
       }
     },
-    [showToast]
+    [resetFetchResults, showToast]
   )
+
+  // 增量刷新：只拉取第一页，检查是否有新增作品。
+  // 有新增则插到列表最前面，已有作品（含下载状态/顺序）保留，不清空列表、不弹全屏加载层。
+  async function refreshIncremental(targetUrl: string): Promise<void> {
+    if (refreshingRef.current) return
+    if (!loggedIn) {
+      showToast("请先登录", "error")
+      setLoginOpen(true)
+      return
+    }
+    refreshingRef.current = true
+    setRefreshing(true)
+    const token = fetchTokenRef.current
+    const requestUrl = normalizeUserUrl(targetUrl)
+    try {
+      const data = await api.fetchVideos(targetUrl, 0, "user")
+      // 期间已切换到其他用户 / 清空了列表，丢弃本次结果
+      if (token !== fetchTokenRef.current || normalizeUserUrl(currentUrl) !== requestUrl) return
+      if (!data.success || !data.videos) {
+        showToast(data.message || "刷新失败", "error")
+        return
+      }
+      const existingIds = new Set(videos.map((v) => v.id))
+      const fresh = data.videos.filter((v) => !existingIds.has(v.id))
+      if (fresh.length === 0) {
+        showToast("已是最新，没有新增作品", "success")
+        return
+      }
+      setVideos((prev) => {
+        const seen = new Set(prev.map((v) => v.id))
+        const add = fresh.filter((v) => !seen.has(v.id))
+        if (add.length === 0) return prev
+        return [...add, ...prev]
+      })
+      showToast(`发现 ${fresh.length} 个新作品`, "success")
+    } catch {
+      if (token === fetchTokenRef.current) showToast("网络请求失败", "error")
+    } finally {
+      refreshingRef.current = false
+      setRefreshing(false)
+    }
+  }
 
   async function fetchVideos() {
     if (!loggedIn) {
@@ -432,14 +682,31 @@ export default function App() {
       showToast(fetchMode === "single" ? "请输入视频链接" : "请输入博主主页链接", "error")
       return
     }
-    await doFetch(url.trim(), 0, fetchMode)
+    const targetUrl = url.trim()
+    // 当前列表就是这个用户：只做增量检查，不重新获取全部
+    const sameUserLoaded =
+      fetchMode === "user" &&
+      videos.length > 0 &&
+      currentUrl !== "" &&
+      normalizeUserUrl(currentUrl) === normalizeUserUrl(targetUrl)
+    if (sameUserLoaded) {
+      await refreshIncremental(targetUrl)
+      return
+    }
+    await doFetch(targetUrl, 0, fetchMode)
   }
 
   async function loadMoreVideos() {
-    if (isLoadingMore || fetchingAll || !hasMore || !currentUrl) return
+    // 用 ref 立即加锁，避免连续滚动事件在 state 更新前重复发起同一游标请求
+    if (loadingMoreRef.current || fetchingAll || !hasMore || !currentUrl) return
+    loadingMoreRef.current = true
     setIsLoadingMore(true)
-    await doFetch(currentUrl, currentCursor, "user")
-    setIsLoadingMore(false)
+    try {
+      await doFetch(currentUrl, currentCursor, "user")
+    } finally {
+      loadingMoreRef.current = false
+      setIsLoadingMore(false)
+    }
   }
 
   // 一键顺序拉取全部分页，默认仍保留滚动分页加载
@@ -494,6 +761,7 @@ export default function App() {
       let more = true
       let failedMessage = ""
       let cancelled = false
+      let emptyPages = 0
       if (resume) {
         setVideos(collected)
         setCurrentUrl(targetUrl)
@@ -519,11 +787,17 @@ export default function App() {
           setSelectedIds(new Set())
         }
         setCurrentCursor(data.cursor || 0)
+        // 空页 + has_more 仍为 true 时继续用新游标翻页，但限制连续空页次数避免死循环
+        if (data.videos.length === 0 && data.has_more) {
+          emptyPages += 1
+        } else {
+          emptyPages = 0
+        }
         const nextMore =
           Boolean(data.has_more) &&
           Boolean(data.cursor) &&
           data.cursor !== cursor &&
-          data.videos.length > 0
+          (!data.videos.length ? emptyPages < 3 : true)
         setHasMore(nextMore)
         more = nextMore
         cursor = data.cursor || 0
@@ -551,7 +825,6 @@ export default function App() {
       } else {
         fetchAllResumeRef.current = null
         setFetchAllPaused(false)
-        showToast(`已获取全部 ${collected.length} 个作品`, "success")
       }
     } catch {
       if (token === fetchTokenRef.current) {
@@ -576,46 +849,37 @@ export default function App() {
     if (mode === fetchMode) return
     setFetchMode(mode)
     // 切换识别模式时清空上一模式的结果，并作废旧请求
-    fetchTokenRef.current += 1
-    fetchAllCancelRef.current = true
-    fetchAllResumeRef.current = null
-    setFetchAllPaused(false)
-    setVideos([])
-    setSelectedIds(new Set())
-    setCurrentUrl("")
-    setCurrentCursor(0)
-    setHasMore(false)
+    resetFetchResults()
   }
 
   // 仅把当前获取结果恢复为默认（未获取用户链接）状态，不动任何缓存
   function clearVideos() {
-    fetchTokenRef.current += 1
-    fetchAllCancelRef.current = true
-    fetchAllResumeRef.current = null
-    setFetchAllPaused(false)
-    setVideos([])
-    setSelectedIds(new Set())
-    setCurrentUrl("")
-    setCurrentCursor(0)
-    setHasMore(false)
+    resetFetchResults()
     setUrl("")
   }
 
-  // 滚动加载监听
+  // 滚动加载监听：移动端监听轮播内获取作品页自己的滚动容器，桌面端监听窗口滚动
   useEffect(() => {
     if (!hasMore || fetchingAll || activeMenu !== "fetch") return
+    const scrollEl = getPageScrollEl("fetch")
     const onScroll = () => {
-      const scrollTop = window.scrollY || document.documentElement.scrollTop
-      const windowHeight = window.innerHeight
-      const docHeight = document.documentElement.scrollHeight
-      if (scrollTop + windowHeight >= docHeight - 800) {
+      const scrollTop = scrollEl
+        ? scrollEl.scrollTop
+        : window.scrollY || document.documentElement.scrollTop
+      const viewportHeight = scrollEl ? scrollEl.clientHeight : window.innerHeight
+      const contentHeight = scrollEl ? scrollEl.scrollHeight : document.documentElement.scrollHeight
+      if (scrollTop + viewportHeight >= contentHeight - 800) {
         loadMoreVideos()
       }
     }
-    window.addEventListener("scroll", onScroll)
-    return () => window.removeEventListener("scroll", onScroll)
+    if (scrollEl) scrollEl.addEventListener("scroll", onScroll, { passive: true })
+    else window.addEventListener("scroll", onScroll)
+    return () => {
+      if (scrollEl) scrollEl.removeEventListener("scroll", onScroll)
+      else window.removeEventListener("scroll", onScroll)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasMore, currentCursor, currentUrl, isLoadingMore, fetchingAll, activeMenu])
+  }, [hasMore, currentCursor, currentUrl, isLoadingMore, fetchingAll, activeMenu, isMobile])
 
   function toggleSelect(video: Video) {
     if (video.downloaded) return
@@ -628,10 +892,6 @@ export default function App() {
   }
 
   function selectAll() {
-    setSelectedIds(new Set(videos.filter((v) => !v.downloaded).map((v) => v.id)))
-  }
-
-  function selectUndownloaded() {
     setSelectedIds(new Set(videos.filter((v) => !v.downloaded).map((v) => v.id)))
   }
 
@@ -732,6 +992,7 @@ export default function App() {
               status: data.statuses[tid].status,
               progress: data.statuses[tid].progress,
               message: data.statuses[tid].message,
+              video_path: data.statuses[tid].video_path ?? next[tid].video_path ?? null,
             }
           }
         })
@@ -751,12 +1012,6 @@ export default function App() {
     } catch {
       return false
     }
-  }
-
-  async function refreshDownloads() {
-    const ids = Object.keys(tasks)
-    if (ids.length === 0) return
-    await syncDownloadStatus(ids)
   }
 
   function pollDownloadStatus(taskIds: string[]) {
@@ -783,6 +1038,22 @@ export default function App() {
     }
   }
 
+  // 点击已完成的下载任务：跳转到文件所在位置（桌面端在资源管理器中选中文件，Android 端打开文件所在文件夹）
+  async function openFileLocation(path?: string | null) {
+    if (!path) {
+      showToast("未找到文件路径", "error")
+      return
+    }
+    try {
+      const data = await api.openPath(path)
+      if (!data.success) {
+        showToast(data.message || "打开文件位置失败", "error")
+      }
+    } catch {
+      showToast("打开文件位置失败", "error")
+    }
+  }
+
   async function removeFavorite(index: number) {
     try {
       const data = await api.removeFavorite(index)
@@ -797,7 +1068,9 @@ export default function App() {
 
   function handleSelectFavorite(fav: Favorite) {
     setUrl(fav.url)
-    if (fetchMode !== "user") handleModeChange("user")
+    if (fetchMode !== "user") setFetchMode("user")
+    // 先同步清空上一个用户的作品，再切页加载，避免加载期间旧数据残留
+    resetFetchResults()
     switchMenu("fetch")
     doFetch(fav.url, 0, "user")
   }
@@ -809,17 +1082,32 @@ export default function App() {
       showToast("该用户没有主页链接", "error")
       return
     }
-    setUrl(profileUrl)
-    if (fetchMode !== "user") handleModeChange("user")
-    switchMenu("fetch")
-    doFetch(profileUrl, 0, "user")
+    openAuthorWorks(profileUrl)
   }
 
   function openAuthorWorks(homepage: string) {
-    setUrl(homepage)
-    if (fetchMode !== "user") handleModeChange("user")
+    const targetUrl = homepage.trim()
+    setUrl(targetUrl)
+    const sameUser =
+      fetchMode === "user" &&
+      videos.length > 0 &&
+      currentUrl !== "" &&
+      normalizeUserUrl(currentUrl) === normalizeUserUrl(targetUrl)
+    if (sameUser) {
+      // 相同用户：保留已获取的数据回到获取作品页，只增量检查有没有新增作品
+      switchMenu("fetch")
+      void refreshIncremental(targetUrl)
+      return
+    }
+    if (fetchMode !== "user") setFetchMode("user")
+    // 不同用户：先同步清空旧用户数据并作废未完成请求，再回到获取作品页，避免加载前旧数据残留
+    resetFetchResults()
+    scrollPositions.current.fetch = 0
+    pendingScrollTop.current = 0
     switchMenu("fetch")
-    doFetch(homepage, 0, "user")
+    window.scrollTo(0, 0)
+    getPageScrollEl("fetch")?.scrollTo({ top: 0 })
+    doFetch(targetUrl, 0, "user")
   }
 
   function handleOpenAuthorWorks(video: Video) {
@@ -830,89 +1118,115 @@ export default function App() {
     openAuthorWorks(video.author_homepage)
   }
 
-  async function handleOpenHistoryAuthor(videoId: string) {
-    let homepage = authorHomepageCache.get(videoId)
-    if (!homepage) {
-      try {
-        const res = await api.getVideoAuthor(videoId)
-        homepage = res.homepage || ""
-        if (homepage) authorHomepageCache.set(videoId, homepage)
-      } catch {
-        showToast("获取作者主页失败", "error")
-        return
-      }
-    }
-    if (!homepage) {
-      showToast("该作者没有主页链接", "error")
-      return
-    }
-    openAuthorWorks(homepage)
-  }
+  // 底部悬浮 Tab 栏只在这几个最外层页面显示
+  const showMobileTabBar = ROOT_MENUS.includes(activeMenu)
+  // 移动端处于最外层页面时由轮播承载，外部 Header 不再渲染
+  const mobileCarouselActive = isMobile && showMobileTabBar
+  const activeHeaderSlot = mobileCarouselActive ? null : headerSlot
+  const activeHeaderSubSlot = mobileCarouselActive ? null : headerSubSlot
+
+  const fetchPageContent = (
+    <FetchPage
+      active={activeMenu === "fetch"}
+      url={url}
+      mode={fetchMode}
+      onModeChange={handleModeChange}
+      onUrlChange={setUrl}
+      onFetch={fetchVideos}
+      onFetchAll={fetchAllVideos}
+      fetchingAll={fetchingAll}
+      refreshing={refreshing}
+      showFetchAll={hasMore || fetchingAll || fetchAllPaused}
+      fetchAllPaused={fetchAllPaused}
+      onSelectAll={selectAll}
+      onDeselectAll={deselectAll}
+      onClear={clearVideos}
+      onDownload={downloadSelected}
+      selectedCount={selectedIds.size}
+      hasMore={hasMore}
+      loadingMore={isLoadingMore}
+      favorites={favorites}
+      onSelectFavorite={handleSelectFavorite}
+      onRemoveFavorite={removeFavorite}
+      videos={videos}
+      selectedIds={selectedIds}
+      onToggle={toggleSelect}
+      onPreview={setPreviewVideo}
+      onDownloadSingle={downloadSingle}
+      onAuthorClick={handleOpenAuthorWorks}
+    />
+  )
 
   const sidebarUser = user
     ? {
         nickname: user.nickname || "",
         avatar: user.avatar || "",
         homepage: user.homepage || "",
+        uid: user.uid || "",
         unique_id: user.unique_id || "",
       }
     : null
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div
+      className={cn(
+        "bg-background text-foreground",
+        mobileCarouselActive ? "h-[100dvh] overflow-hidden" : "min-h-screen"
+      )}
+    >
       <SidebarProvider
         open={sidebarOpen}
         onOpenChange={setSidebarOpen}
-        className="min-h-screen"
+        className={cn(
+          mobileCarouselActive ? "h-full min-h-0 overflow-hidden" : "min-h-screen"
+        )}
       >
-        <Sidebar active={activeMenu} onSelect={switchMenu} user={sidebarUser} />
+        <Sidebar
+          active={activeMenu}
+          onSelect={switchMenu}
+          user={sidebarUser}
+        />
 
         <SidebarInset className="min-w-0">
-          <Header
-            onOpenDownloads={openDownloads}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            slotRef={setHeaderSlot}
-          />
+          {/* 设置页不显示头部导航，相关操作已收进设置页；移动端最外层页面由轮播承载头部/页面自身布局 */}
+          {activeMenu !== "settings" && !mobileCarouselActive && (
+            <Header
+              onOpenDownloads={openDownloads}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              slotRef={setHeaderSlot}
+              subSlotRef={setHeaderSubSlot}
+              showBack={!ROOT_MENUS.includes(activeMenu)}
+              onBack={() => switchRootMenu("more", "back")}
+            />
+          )}
 
-          <main className="min-w-0 flex-1 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
-            <HeaderSlotProvider value={headerSlot}>
+          {/* 有底部 Tab 栏的页面为它预留高度，其余页面只保留安全区，避免底部出现大块空白 */}
+          <main
+            className={cn(
+              "min-w-0 flex-1 md:pb-[calc(2.5rem+env(safe-area-inset-bottom))]",
+              mobileCarouselActive
+                ? "max-md:pb-0"
+                : "pb-[env(safe-area-inset-bottom)]"
+            )}
+          >
+            <HeaderSlotProvider slot={activeHeaderSlot} subSlot={activeHeaderSubSlot}>
             {/* 各页面保持挂载以缓存数据与状态，非当前页面仅隐藏 */}
             <div key={cacheVersion}>
             {visitedMenus.has("fetch") && (
-              <div className={activeMenu === "fetch" ? undefined : "hidden"}>
-                <FetchPage
-                  active={activeMenu === "fetch"}
-                  url={url}
-                  mode={fetchMode}
-                  onModeChange={handleModeChange}
-                  onUrlChange={setUrl}
-                  onFetch={fetchVideos}
-                  onFetchAll={fetchAllVideos}
-                  fetchingAll={fetchingAll}
-                  showFetchAll={hasMore || fetchingAll || fetchAllPaused}
-                  fetchAllPaused={fetchAllPaused}
-                  onSelectAll={selectAll}
-                  onSelectUndownloaded={selectUndownloaded}
-                  onDeselectAll={deselectAll}
-                  onClear={clearVideos}
-                  onDownload={downloadSelected}
-                  selectedCount={selectedIds.size}
-                  favorites={favorites}
-                  onSelectFavorite={handleSelectFavorite}
-                  onRemoveFavorite={removeFavorite}
-                  videos={videos}
-                  selectedIds={selectedIds}
-                  onToggle={toggleSelect}
-                  onPreview={setPreviewVideo}
-                  onDownloadSingle={downloadSingle}
-                  onAuthorClick={handleOpenAuthorWorks}
-                />
+              <div className={pageClass("fetch")}>
+                {fetchPageContent}
+              </div>
+            )}
+
+            {!isMobile && visitedMenus.has("more") && (
+              <div className={pageClass("more")}>
+                <MorePage onSelect={switchMenu} />
               </div>
             )}
 
             {visitedMenus.has("likes") && (
-              <div className={activeMenu === "likes" ? undefined : "hidden"}>
+              <div className={pageClass("likes")}>
                 <LikesPage
                   active={activeMenu === "likes"}
                   onToast={showToast}
@@ -925,7 +1239,7 @@ export default function App() {
             )}
 
             {visitedMenus.has("following") && (
-              <div className={activeMenu === "following" ? undefined : "hidden"}>
+              <div className={pageClass("following")}>
                 <FollowingPage
                   active={activeMenu === "following"}
                   onToast={showToast}
@@ -935,7 +1249,7 @@ export default function App() {
             )}
 
             {visitedMenus.has("favorites") && (
-              <div className={activeMenu === "favorites" ? undefined : "hidden"}>
+              <div className={pageClass("favorites")}>
                 <FavoritesPage
                   active={activeMenu === "favorites"}
                   onToast={showToast}
@@ -947,28 +1261,69 @@ export default function App() {
               </div>
             )}
 
-            {visitedMenus.has("downloads") && (
-              <div className={activeMenu === "downloads" ? undefined : "hidden"}>
+            {/* 移动端：最外层三页（首页更多入口 / 下载 / 设置）由 Swiper 轮播承载，支持跟手左右滑动 */}
+            {isMobile && (
+              <MobileRootCarousel
+                visible={showMobileTabBar}
+                activeKey={activeMenu}
+                slides={[
+                  {
+                    key: "more",
+                    content: <MorePage onSelect={switchMenu} />,
+                  },
+                  {
+                    key: "downloads",
+                    content: (
+                      <DownloadsPage
+                        active={activeMenu === "downloads"}
+                        tasks={tasks}
+                        onOpenLocation={openFileLocation}
+                      />
+                    ),
+                  },
+                  {
+                    key: "settings",
+                    content: (
+                      <div className="pt-[calc(var(--status-bar-height)+1rem)] sm:pt-[calc(var(--status-bar-height)+1.25rem)]">
+                        <SettingsPage
+                          user={user}
+                          loggingOut={loggingOut}
+                          onToast={showToast}
+                          onLogout={handleLogout}
+                          onSwitchUser={handleSwitchUser}
+                          onCacheCleared={handleCacheCleared}
+                          theme={theme}
+                          onToggleTheme={toggleTheme}
+                          onOpenDownloads={openDownloads}
+                        />
+                      </div>
+                    ),
+                  },
+                ]}
+                onActiveKeyChange={(key) => handleCarouselSlideChange(key as MenuKey)}
+                onSwiper={(swiper) => {
+                  rootSwiperRef.current = swiper
+                }}
+              />
+            )}
+
+            {!isMobile && visitedMenus.has("downloads") && (
+              <div className={pageClass("downloads")}>
                 <DownloadsPage
                   active={activeMenu === "downloads"}
                   tasks={tasks}
-                  onRefresh={refreshDownloads}
+                  onOpenLocation={openFileLocation}
                 />
               </div>
             )}
 
-            {visitedMenus.has("history") && (
-              <div className={activeMenu === "history" ? undefined : "hidden"}>
-                <HistoryPage
-                  active={activeMenu === "history"}
-                  onToast={showToast}
-                  onAuthorClick={handleOpenHistoryAuthor}
-                />
-              </div>
-            )}
-
-            {visitedMenus.has("settings") && (
-              <div className={activeMenu === "settings" ? "pt-4 sm:pt-5" : "hidden"}>
+            {!isMobile && visitedMenus.has("settings") && (
+              <div
+                className={pageClass(
+                  "settings",
+                  "pt-[calc(var(--status-bar-height)+1rem)] sm:pt-[calc(var(--status-bar-height)+1.25rem)]"
+                )}
+              >
                 <SettingsPage
                   user={user}
                   loggingOut={loggingOut}
@@ -976,12 +1331,15 @@ export default function App() {
                   onLogout={handleLogout}
                   onSwitchUser={handleSwitchUser}
                   onCacheCleared={handleCacheCleared}
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                  onOpenDownloads={openDownloads}
                 />
               </div>
             )}
 
             {visitedMenus.has("link") && (
-              <div className={activeMenu === "link" ? undefined : "hidden"}>
+              <div className={pageClass("link")}>
                 <UrlDownloadPage
                   active={activeMenu === "link"}
                   onToast={showToast}
@@ -989,10 +1347,15 @@ export default function App() {
                 />
               </div>
             )}
+
             </div>
             </HeaderSlotProvider>
           </main>
         </SidebarInset>
+
+        {showMobileTabBar && (
+          <MobileTabBar active={activeMenu} onSelect={switchTab} />
+        )}
 
         <DownloadPanel
           open={downloadPanelOpen}
@@ -1000,9 +1363,11 @@ export default function App() {
           onClose={closeDownloadPanel}
           onGoToDownloads={() => {
             closeDownloadPanel()
-            switchMenu("downloads")
+            switchTab("downloads")
           }}
         />
+
+      <BackToTopButton />
 
       <VideoPreview
         video={previewVideo}

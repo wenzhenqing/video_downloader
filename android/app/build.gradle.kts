@@ -27,6 +27,14 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // 保留传统解包方式：把 ffmpeg 可执行文件（libffmpeg_exec.so）解到 nativeLibraryDir，
+            // Android 10+ 不允许执行应用可写目录里的文件，但允许执行安装包解出的原生库
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
