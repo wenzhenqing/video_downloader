@@ -18,6 +18,8 @@ declare global {
     __handleAndroidBack?: () => boolean
     /** 原生层通知 H5 弹出退出确认框（最外层按返回键时触发），返回 true 表示网页已接手 */
     __requestExitConfirm?: () => boolean
+    /** 原生层请求跳转到指定页面（如系统通知点击后跳转到下载页），参数为菜单 key */
+    __navigateTo?: (menu: string) => void
   }
 }
 

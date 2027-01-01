@@ -61,6 +61,9 @@ class MainActivity : Activity() {
         private const val KEY_DARK_MODE = "dark_mode"
         private const val COLOR_DARK_BG = "#0A0A0A"
         private const val COLOR_LIGHT_BG = "#FAFAFA"
+        // 系统通知点击跳转：Intent extra 携带 H5 目标页面 key，前端通过 window.__navigateTo 切换
+        const val EXTRA_NAVIGATE = "extra_navigate"
+        const val NAVIGATE_DOWNLOADS = "downloads"
     }
 
     private var webView: WebView? = null
@@ -86,6 +89,9 @@ class MainActivity : Activity() {
     private var initialDarkMode: Boolean = true
     @Volatile
     private var currentDownloadDir: File? = null
+    // 通知点击跳转的目标页面（H5 菜单 key）：等前端就绪后再分发给网页侧
+    @Volatile
+    private var pendingNavigate: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -142,6 +148,9 @@ class MainActivity : Activity() {
 
         host = AndroidHost(this)
         port = findFreePort()
+
+        // 从通知点进来：带上目标页面，等前端首帧就绪后跳转到对应页面（如下载页）
+        intent?.getStringExtra(EXTRA_NAVIGATE)?.let { pendingNavigate = it }
 
         // 未授权时申请「所有文件访问权限」，以便把视频保存到公共「下载」目录
         if (!hasStorageAccess()) {
@@ -289,6 +298,33 @@ class MainActivity : Activity() {
         view.animate().alpha(0f).setDuration(180L).withEndAction {
             view.visibility = View.GONE
         }.start()
+        // 冷启动从通知进入：前端首帧已就绪，此时再跳转目标页面
+        dispatchPendingNavigate()
+    }
+
+    /**
+     * 应用已在前台/后台存活时点击通知（singleTask 会走 onNewIntent）：
+     * 记录目标页面并立即分发给 H5；若 WebView 还没就绪（仍在启动加载页），
+     * 只先记录，等 hideLoading 后统一分发。
+     */
+    @Deprecated("Deprecated in Java")
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        val target = intent?.getStringExtra(EXTRA_NAVIGATE) ?: return
+        pendingNavigate = target
+        if (loadingDismissed && !isFinishing && !isDestroyed) dispatchPendingNavigate()
+    }
+
+    /** 把待跳转的目标页面交给 H5 侧切换（前端已注册 window.__navigateTo） */
+    private fun dispatchPendingNavigate() {
+        val target = pendingNavigate ?: return
+        val web = webView ?: return
+        pendingNavigate = null
+        val escaped = target.replace("\\", "\\\\").replace("'", "\\'")
+        web.evaluateJavascript(
+            "(function(){try{return window.__navigateTo?window.__navigateTo('$escaped'):null}catch(e){return null}})()",
+            null,
+        )
     }
 
     /** 开启全面屏：页面内容可以绘制到状态栏/导航栏后面（Android 15 起系统强制如此，低版本主动开启） */

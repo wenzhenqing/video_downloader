@@ -349,6 +349,20 @@ export default function App() {
     }
   }, [])
 
+  // Android 系统通知点击跳转：原生层等前端就绪后把目标菜单传进来，切换到对应页面
+  useEffect(() => {
+    window.__navigateTo = (menu: string) => {
+      const key = menu as MenuKey
+      if (key === activeMenuRef.current) return
+      // 底部 Tab 页像点击 Tab 一样滑过去；子页面则压入页面栈（返回键可回原页面）
+      if (ROOT_MENUS.includes(key)) switchTab(key)
+      else switchMenu(key)
+    }
+    return () => {
+      delete window.__navigateTo
+    }
+  }, [])
+
   // 用户登录态
   const [user, setUser] = useState<UserInfo | null>(null)
   const [loggedIn, setLoggedIn] = useState(false)

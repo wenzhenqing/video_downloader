@@ -89,11 +89,13 @@ class DownloadNotifier(private val context: Context) {
         return builder
     }
 
-    /** 点击通知回到应用主界面 */
+    /** 点击通知回到应用并跳转到下载页 */
     private fun launchAppIntent(): PendingIntent? {
         return try {
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                // 带上目标页面：应用已存活时走 onNewIntent，冷启动时走 onCreate，均会跳到下载页
+                putExtra(MainActivity.EXTRA_NAVIGATE, MainActivity.NAVIGATE_DOWNLOADS)
             }
             PendingIntent.getActivity(
                 context,
