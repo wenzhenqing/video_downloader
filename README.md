@@ -6,6 +6,7 @@ windows桌面端（[下载](./files/demo.pdf)）
 ![windows](/static/home_dark.png)
 
 Andorid端（[下载](https://github.com/wenzhenqing/video_downloader/releases/download/release/DouyinDownloader-Android-release.apk)）
+
 ![Andorid端](/static/andorid_dark.png)
 
 ## 技术栈
