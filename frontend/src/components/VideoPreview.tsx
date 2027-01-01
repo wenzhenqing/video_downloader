@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Download, ExternalLink, Loader2, UserRound } from "lucide-react"
+import { ChevronDown, Download, ExternalLink, Loader2, UserRound } from "lucide-react"
 
 import {
   Dialog,
@@ -16,11 +16,13 @@ import { MobilePlayerPage } from "@/components/MobilePlayerPage"
 import { api } from "@/lib/api"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useViewportSize } from "@/hooks/use-viewport-size"
-import { withDouyinUid } from "@/lib/utils"
+import { cn, withDouyinUid } from "@/lib/utils"
 import type { Video } from "@/lib/types"
 
 interface VideoPreviewProps {
   video: Video | null
+  /** 该视频是否已下载完成（已下载则隐藏下载按钮） */
+  downloaded?: boolean
   onClose: () => void
   onDownload: (video: Video) => Promise<boolean>
 }
@@ -30,11 +32,13 @@ interface AuthorInfo {
   uniqueId: string
   uid: string
   homepage: string
+  avatar: string
 }
 
 const authorCache = new Map<string, AuthorInfo>()
 
-export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) {
+export function VideoPreview({ video, downloaded = false, onClose, onDownload }: VideoPreviewProps) {
+  const isDownloaded = downloaded || Boolean(video?.downloaded)
   const videoRef = useRef<HTMLVideoElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const isMobile = useIsMobile()
@@ -42,8 +46,12 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
   // 宽高均使用页面首次加载时记录的视口尺寸计算，加载后固定不再变化
   const dialogWidth = Math.min(Math.round(viewportWidth * 0.92), 380)
   const dialogHeight = Math.max(0, viewportHeight - 24)
-  const galleryMaxHeight = Math.max(0, viewportHeight - 252)
+  const galleryMaxHeight = Math.max(0, viewportHeight - 204)
   const [titleTruncated, setTitleTruncated] = useState(false)
+  // 移动端播放页底部文案：超过两行被截断时可展开 / 收起
+  const mobileTitleRef = useRef<HTMLParagraphElement>(null)
+  const [mobileTitleTruncated, setMobileTitleTruncated] = useState(false)
+  const [mobileTitleExpanded, setMobileTitleExpanded] = useState(false)
   const [downloading, setDownloading] = useState(false)
   // 记录已经画出首帧（或至少加载出首帧数据）的视频 id，避免切换视频时沿用上一个的就绪状态
   const [readyVideoId, setReadyVideoId] = useState<string | null>(null)
@@ -53,7 +61,9 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
     uniqueId: "",
     uid: "",
     homepage: "",
+    avatar: "",
   })
+  const [avatarFailed, setAvatarFailed] = useState(false)
 
   const fallbackNickname = video?.author_nickname || ""
   const cached = video ? authorCache.get(video.id) : undefined
@@ -62,6 +72,8 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
   const displayUniqueId = matchedAuthor?.uniqueId || cached?.uniqueId || ""
   const displayUid = matchedAuthor?.uid || cached?.uid || ""
   const displayHomepage = matchedAuthor?.homepage || cached?.homepage || ""
+  const displayAvatar =
+    matchedAuthor?.avatar || cached?.avatar || video?.author_avatar || ""
   // 作者信息接口可能未返回/缺失 uid，统一用视频自带的作者主页与 uid 兜底
   const resolvedHomepage = displayHomepage || video?.author_homepage || ""
   const resolvedUid = displayUid || video?.author_uid || ""
@@ -107,11 +119,16 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
   }, [video])
 
   useEffect(() => {
+    setAvatarFailed(false)
+  }, [displayAvatar, video?.id])
+
+  useEffect(() => {
     if (!video) return
     const cachedAuthor = authorCache.get(video.id)
     if (cachedAuthor) {
       setAuthor({ videoId: video.id, ...cachedAuthor })
-      return
+      // 已有缓存但缺头像时继续尝试补取一次头像
+      if (cachedAuthor.avatar) return
     }
     let cancelled = false
     api
@@ -119,10 +136,11 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
       .then((res) => {
         if (!res.success || cancelled) return
         const data: AuthorInfo = {
-          nickname: res.nickname || video.author_nickname || "",
-          uniqueId: res.unique_id || "",
-          uid: res.uid || "",
-          homepage: res.homepage || "",
+          nickname: res.nickname || cachedAuthor?.nickname || video.author_nickname || "",
+          uniqueId: res.unique_id || cachedAuthor?.uniqueId || "",
+          uid: res.uid || cachedAuthor?.uid || "",
+          homepage: res.homepage || cachedAuthor?.homepage || "",
+          avatar: res.avatar || cachedAuthor?.avatar || video.author_avatar || "",
         }
         authorCache.set(video.id, data)
         setAuthor({ videoId: video.id, ...data })
@@ -153,6 +171,22 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
     return () => observer.disconnect()
   }, [video?.id, video?.title])
 
+  // 移动端底部文案截断检测：展开 / 收起或切换视频后重新测量
+  useEffect(() => {
+    const el = mobileTitleRef.current
+    if (!el) return
+    const check = () => setMobileTitleTruncated(el.scrollHeight > el.clientHeight + 1)
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [video?.id, video?.title, mobileTitleExpanded])
+
+  // 切换视频时重置展开状态
+  useEffect(() => {
+    setMobileTitleExpanded(false)
+  }, [video?.id])
+
   const authorLinks = video ? (
     <>
       {resolvedHomepage ? (
@@ -160,13 +194,13 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
           href={authorHref}
           target="_blank"
           rel="noreferrer"
-          className="max-w-full truncate text-sm font-medium text-white transition-colors hover:text-primary sm:text-xs"
+          className="max-w-full truncate text-xs font-medium text-white transition-colors hover:text-primary sm:text-[11px]"
           title="打开抖音主页"
         >
           {displayNickname || "未知用户"}
         </a>
       ) : (
-        <span className="max-w-full truncate text-sm font-medium text-white sm:text-xs">
+        <span className="max-w-full truncate text-xs font-medium text-white sm:text-[11px]">
           {displayNickname || "未知用户"}
         </span>
       )}
@@ -176,13 +210,13 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
             href={authorHref}
             target="_blank"
             rel="noreferrer"
-            className="max-w-full truncate text-xs text-white/60 transition-colors hover:text-primary"
+            className="max-w-full truncate text-[11px] text-white/60 transition-colors hover:text-primary"
             title="打开抖音主页"
           >
             抖音号：{displayUniqueId}
           </a>
         ) : (
-          <span className="max-w-full truncate text-xs text-white/60">抖音号：{displayUniqueId}</span>
+          <span className="max-w-full truncate text-[11px] text-white/60">抖音号：{displayUniqueId}</span>
         ))}
     </>
   ) : null
@@ -219,7 +253,8 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
           className="absolute inset-0 size-full bg-black object-contain"
         />
         {readyVideoId !== video.id && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black">
+          <div className="pointer-events-none absolute inset-0 z-10 bg-black">
+            {/* 封面铺满可用区域（宽或高取最大、不裁剪），加载图标居中叠在最上层 */}
             {video.thumbnail && (
               <img
                 src={video.thumbnail}
@@ -228,8 +263,10 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
                 className="absolute inset-0 size-full object-contain opacity-70"
               />
             )}
-            <span className="relative flex size-10 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm">
-              <Loader2 className="size-5 animate-spin" />
+            <span className="absolute inset-0 z-10 flex items-center justify-center">
+              <span className="flex size-10 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm">
+                <Loader2 className="size-5 animate-spin" />
+              </span>
             </span>
           </div>
         )}
@@ -262,26 +299,29 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
           {isImagePost ? "跳转原作品链接" : "跳转原视频链接"}
         </Button>
       )}
-      <Button
-        variant="success"
-        size="sm"
-        onClick={handleDownload}
-        disabled={downloading}
-        className="h-9 rounded-lg text-xs"
-      >
-        {downloading ? (
-          <Loader2 className="size-3.5 animate-spin" />
-        ) : (
-          <Download className="size-3.5" />
-        )}
-        {isImagePost
-          ? images.length > 1
-            ? "下载图集"
-            : images[0]?.is_live
-              ? "下载动图"
-              : "下载图片"
-          : "下载视频"}
-      </Button>
+      {/* 已下载的视频隐藏下载按钮 */}
+      {!isDownloaded && (
+        <Button
+          variant="success"
+          size="sm"
+          onClick={handleDownload}
+          disabled={downloading}
+          className="h-9 rounded-lg text-xs"
+        >
+          {downloading ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <Download className="size-3.5" />
+          )}
+          {isImagePost
+            ? images.length > 1
+              ? "下载图集"
+              : images[0]?.is_live
+                ? "下载动图"
+                : "下载图片"
+            : "下载视频"}
+        </Button>
+      )}
     </>
   ) : null
 
@@ -302,18 +342,56 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
               rel="noreferrer"
               aria-label="打开抖音用户主页"
               title="打开抖音用户主页"
-              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors active:bg-white/25"
+              className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/10 text-white transition-colors active:bg-white/25"
             >
-              <UserRound className="size-5" />
+              {displayAvatar && !avatarFailed ? (
+                <img
+                  src={displayAvatar}
+                  alt={displayNickname || "用户头像"}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="size-full object-cover"
+                />
+              ) : (
+                <UserRound className="size-5" />
+              )}
             </a>
           ) : null
         }
         footer={
           <div className="flex flex-col gap-2 px-3 pt-2">
             {titleText && (
-              <p className="line-clamp-2 text-xs leading-snug font-medium text-white">{titleText}</p>
+              <div className="flex items-end gap-2">
+                <p
+                  ref={mobileTitleRef}
+                  className={cn(
+                    "min-w-0 flex-1 text-xs leading-snug font-medium text-white",
+                    !mobileTitleExpanded && "line-clamp-2"
+                  )}
+                >
+                  {titleText}
+                </p>
+                {(mobileTitleExpanded || mobileTitleTruncated) && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileTitleExpanded((prev) => !prev)}
+                    className="flex shrink-0 cursor-pointer items-center gap-0.5 pb-0.5 text-[11px] text-white/60 transition-colors active:text-white"
+                    aria-expanded={mobileTitleExpanded}
+                  >
+                    {mobileTitleExpanded ? "收起" : "展开"}
+                    <ChevronDown
+                      className={cn(
+                        "size-3 transition-transform duration-200",
+                        mobileTitleExpanded && "rotate-180"
+                      )}
+                    />
+                  </button>
+                )}
+              </div>
             )}
-            <div className="grid grid-cols-2 gap-2">{actionButtons}</div>
+            <div className={cn("grid gap-2", isDownloaded ? "grid-cols-1" : "grid-cols-2")}>
+              {actionButtons}
+            </div>
           </div>
         }
       >
@@ -331,10 +409,40 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
     >
       <DialogContent
         style={{ width: dialogWidth, height: dialogHeight }}
-        className="flex max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-black p-0 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 sm:max-w-none [&_[data-slot=dialog-close]]:top-2 [&_[data-slot=dialog-close]]:right-2 [&_[data-slot=dialog-close]]:z-10 [&_[data-slot=dialog-close]]:size-11 [&_[data-slot=dialog-close]]:rounded-full [&_[data-slot=dialog-close]]:bg-black/50 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:backdrop-blur-sm [&_[data-slot=dialog-close]]:hover:bg-white/20 [&_[data-slot=dialog-close]]:hover:text-white [&_[data-slot=dialog-close]_svg]:size-6 sm:[&_[data-slot=dialog-close]]:size-8 sm:[&_[data-slot=dialog-close]_svg]:size-4">
+        className="flex max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-black/50 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 backdrop-blur-md p-0 sm:max-w-none [&_[data-slot=dialog-close]]:top-2 [&_[data-slot=dialog-close]]:right-3 [&_[data-slot=dialog-close]]:z-30 [&_[data-slot=dialog-close]]:size-9 [&_[data-slot=dialog-close]]:rounded-full [&_[data-slot=dialog-close]]:bg-black/50 [&_[data-slot=dialog-close]]:text-white [&_[data-slot=dialog-close]]:backdrop-blur-sm [&_[data-slot=dialog-close]]:hover:bg-white/20 [&_[data-slot=dialog-close]]:hover:text-white [&_[data-slot=dialog-close]_svg]:size-5">
         {video && (
           <>
-            <div className="flex shrink-0 flex-col items-center gap-0.5 px-14 py-2 text-center text-[13px] sm:px-10 sm:text-xs">
+            <div className="absolute inset-x-0 top-0 z-20 flex flex-col items-center gap-0.5 bg-gradient-to-b from-black/70 via-black/40 to-transparent px-14 pb-4 pt-2 text-center text-[11px] sm:text-[10px]">
+              {displayAvatar && !avatarFailed && (
+                resolvedHomepage ? (
+                  <a
+                    href={authorHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="打开抖音用户主页"
+                    title="打开抖音用户主页"
+                    className="absolute top-1/2 left-3 block size-9 -translate-y-1/2 overflow-hidden rounded-full border border-white/15 bg-white/10 transition-opacity hover:opacity-85"
+                  >
+                    <img
+                      src={displayAvatar}
+                      alt={displayNickname || "用户头像"}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="size-full object-cover"
+                    />
+                  </a>
+                ) : (
+                  <span className="absolute top-1/2 left-3 block size-9 -translate-y-1/2 overflow-hidden rounded-full border border-white/15 bg-white/10">
+                    <img
+                      src={displayAvatar}
+                      alt={displayNickname || "用户头像"}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="size-full object-cover"
+                    />
+                  </span>
+                )
+              )}
               {authorLinks}
             </div>
             {mediaNode}
@@ -349,7 +457,7 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
                   >
                     <DialogTitle
                       ref={titleRef}
-                      className="line-clamp-2 text-xs leading-snug font-medium text-white"
+                      className="line-clamp-2 text-[11px] leading-snug font-medium text-white"
                     >
                       {titleText}
                     </DialogTitle>
@@ -374,7 +482,14 @@ export function VideoPreview({ video, onClose, onDownload }: VideoPreviewProps) 
                     : "视频播放预览"}
               </DialogDescription>
             </DialogHeader>
-            <div className="grid shrink-0 grid-cols-2 gap-2 px-3 pb-3">{actionButtons}</div>
+            <div
+              className={cn(
+                "grid shrink-0 gap-2 px-3 pb-3",
+                isDownloaded ? "grid-cols-1" : "grid-cols-2"
+              )}
+            >
+              {actionButtons}
+            </div>
           </>
         )}
       </DialogContent>

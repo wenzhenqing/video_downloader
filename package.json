@@ -1,6 +1,6 @@
 {
   "name": "douyin-downloader-desktop",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "private": true,
   "description": "抖音短视频下载工具 - Electron 桌面版",
   "author": "wen",

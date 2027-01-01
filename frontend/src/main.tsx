@@ -11,9 +11,13 @@ declare global {
       getStatusBarHeight?: () => number
       /** 同步前端主题，供原生层切换状态栏图标明暗 */
       setDarkMode?: (dark: boolean) => void
+      /** H5 退出确认框点击「确认」后调用：退出应用回到桌面 */
+      confirmExit?: () => void
     }
     /** Android 实体返回键回调：true 表示已在应用内处理，false 表示已到最外层可退出 */
     __handleAndroidBack?: () => boolean
+    /** 原生层通知 H5 弹出退出确认框（最外层按返回键时触发），返回 true 表示网页已接手 */
+    __requestExitConfirm?: () => boolean
   }
 }
 

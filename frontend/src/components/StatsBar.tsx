@@ -274,17 +274,17 @@ export function StatsBar({
                   target={authorHref ? "_blank" : undefined}
                   rel={authorHref ? "noreferrer" : undefined}
                   title={authorHref ? "点击跳转该用户的抖音主页" : authorName}
-                  className={`flex min-w-0 flex-1 items-center gap-1.5 text-xs ${authorHref ? "cursor-pointer transition-colors hover:text-primary" : ""}`}
+                  className={`flex min-w-0 flex-1 items-center gap-2 text-sm ${authorHref ? "cursor-pointer transition-colors hover:text-primary" : ""}`}
                 >
                   {authorAvatar && !avatarFailed ? (
                     <img
                       src={authorAvatar}
                       alt={authorName}
                       onError={() => setAvatarFailed(true)}
-                      className="size-4 shrink-0 rounded-full border border-border object-cover"
+                      className="size-7 shrink-0 rounded-full border border-border object-cover"
                     />
                   ) : (
-                    <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-[#ff6b8a] text-[8px] font-semibold text-white">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-[#ff6b8a] text-xs font-semibold text-white">
                       {authorName.slice(0, 1)}
                     </span>
                   )}

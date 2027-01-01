@@ -17,7 +17,7 @@ const mainTabs: { key: MenuKey; label: string; icon: typeof House }[] = [
 export function MobileTabBar({ active, onSelect }: MobileTabBarProps) {
   return (
     <div className="mobile-tabbar pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-6 pb-[calc(0.625rem+env(safe-area-inset-bottom))] md:hidden">
-      <div className="liquid-glass pointer-events-auto w-full max-w-xs overflow-hidden rounded-full p-1 outline-1 outline-border/50">
+      <div className="liquid-glass pointer-events-auto w-full max-w-xs overflow-hidden rounded-full p-1 shadow-none">
         <Tabs
           value={active}
           onValueChange={(value) => {

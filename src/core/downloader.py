@@ -41,6 +41,145 @@ download_tasks = {}
 lock = threading.Lock()
 download_semaphore = threading.Semaphore(DOWNLOAD_MAX_CONCURRENCY)
 
+# Android 端通知栏进度：android_bridge 仅在打包进 APK 时可用，桌面端导入失败自动禁用
+try:
+    import android_bridge
+except ImportError:
+    android_bridge = None
+
+NOTIFY_MIN_INTERVAL = 0.5
+
+# Android 系统通知按「整批任务」聚合展示总进度：
+# 单个任务的进度更新只用于重算批次总进度，不再单独展示某个视频的进度；
+# 批次内全部任务结束后再发一条汇总结果（全部完成 / 部分失败 / 全部失败）
+_notify_state_lock = threading.Lock()
+_notify_seq = 0
+_notify_current_batch = None  # (batch_id, [task_id, ...])，通知栏只展示最新一批
+_notify_task_batch = {}  # task_id -> batch_id
+_notify_finalized = set()  # 已发送汇总结果的 batch_id
+_notify_last_progress_ts = 0.0
+
+
+def register_download_batch(task_ids):
+    """下载接口创建完一批任务后调用：通知栏展示整批任务的总进度与最终汇总结果"""
+    global _notify_seq, _notify_current_batch
+    if android_bridge is None or not task_ids:
+        return
+    with _notify_state_lock:
+        _notify_seq += 1
+        batch_id = _notify_seq
+        # 只保留最新批次的映射，旧批次（可能仍在后台收尾）不再影响通知栏
+        _notify_task_batch.clear()
+        for tid in task_ids:
+            _notify_task_batch[tid] = batch_id
+        _notify_current_batch = (batch_id, list(task_ids))
+        _notify_finalized.discard(batch_id)
+    _refresh_download_notification(force=True)
+
+
+def _summarize_batch(task_ids):
+    """统计批次：返回 (总数, 成功数, 失败数, 总进度百分比)"""
+    with lock:
+        tasks = [dict(download_tasks.get(tid, {})) for tid in task_ids]
+    total = len(task_ids)
+    completed = 0
+    failed = 0
+    progress_sum = 0.0
+    for task in tasks:
+        status = task.get("status")
+        if status == "completed":
+            completed += 1
+            progress_sum += 100.0
+        elif status == "error":
+            failed += 1
+            # 已结束（失败）的任务不再占用剩余进度，避免总进度永远到不了 100%
+            progress_sum += 100.0
+        else:
+            try:
+                progress_sum += max(0.0, min(100.0, float(task.get("progress") or 0.0)))
+            except (TypeError, ValueError):
+                pass
+    percent = progress_sum / total if total else 0.0
+    return total, completed, failed, percent
+
+
+def _build_batch_result_text(total, completed, failed):
+    """批次结束后的通知标题与正文：区分全部完成 / 部分失败 / 全部失败"""
+    if failed == 0:
+        return "全部下载完成", "共 {} 个视频，全部下载成功".format(total)
+    if completed == 0:
+        return "全部下载失败", "共 {} 个视频，全部下载失败".format(total)
+    return (
+        "部分下载失败",
+        "成功 {} 个，失败 {} 个（共 {} 个）".format(completed, failed, total),
+    )
+
+
+def _refresh_download_notification(force=False):
+    """按当前批次聚合状态刷新/结束系统通知（进度刷新带节流）"""
+    global _notify_last_progress_ts
+    if android_bridge is None:
+        return
+    with _notify_state_lock:
+        current = _notify_current_batch
+    if current is None:
+        return
+    batch_id, task_ids = current
+    total, completed, failed, percent = _summarize_batch(task_ids)
+    if total <= 0:
+        return
+
+    if completed + failed >= total:
+        with _notify_state_lock:
+            if batch_id in _notify_finalized:
+                return
+            _notify_finalized.add(batch_id)
+        title, text = _build_batch_result_text(total, completed, failed)
+        try:
+            android_bridge.notify_download_finished(title, text)
+        except Exception:
+            pass
+        return
+
+    now = time.time()
+    with _notify_state_lock:
+        if not force and now - _notify_last_progress_ts < NOTIFY_MIN_INTERVAL:
+            return
+        _notify_last_progress_ts = now
+    text = "总进度 {}%｜已完成 {}/{}".format(int(percent), completed, total)
+    if failed:
+        text += "｜失败 {} 个".format(failed)
+    # 尚未产生有效进度时显示不定进度条，有进度后显示总进度百分比
+    progress_value = round(percent, 1) if percent > 0 else -1.0
+    try:
+        android_bridge.notify_download_progress(text, progress_value)
+    except Exception:
+        pass
+
+
+def _notify_progress(task_id, message=None, progress=None):
+    """单个任务进度变化：折算进所在批次的总进度后刷新通知栏（批次内节流）"""
+    if android_bridge is None:
+        return
+    with _notify_state_lock:
+        batch_id = _notify_task_batch.get(task_id)
+        current = _notify_current_batch
+    if current is None or batch_id != current[0]:
+        return
+    _refresh_download_notification()
+
+
+def _notify_finished(task_id, message=None, success=True):
+    """单个任务结束：刷新整批总进度；批次内全部结束时发出汇总通知"""
+    if android_bridge is None:
+        return
+    with _notify_state_lock:
+        batch_id = _notify_task_batch.get(task_id)
+        current = _notify_current_batch
+    if current is None or batch_id != current[0]:
+        return
+    _refresh_download_notification(force=True)
+
 
 def download_file(url, filepath, task_id, message_prefix="下载中", progress_base_pct=0.0, progress_span_pct=100.0):
     headers = {
@@ -85,6 +224,8 @@ def download_file(url, filepath, task_id, message_prefix="下载中", progress_b
                     download_tasks[task_id]["message"] = "{}... {:.1f}MB".format(
                         message_prefix, downloaded / 1024 / 1024
                     )
+            # Android 端：按批次汇总总进度刷新系统通知栏（内部节流）
+            _notify_progress(task_id)
     return downloaded
 
 
@@ -214,6 +355,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
             with lock:
                 download_tasks[task_id]["status"] = "downloading"
                 download_tasks[task_id]["message"] = "准备下载..."
+            _notify_progress(task_id)
 
             download_dir = get_download_dir()
             logger.info("Download dir: {}".format(download_dir))
@@ -223,6 +365,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                 logger.error("Directory not found: {}".format(download_dir))
                 with lock:
                     download_tasks[task_id].update({"status": "error", "message": "下载目录不存在"})
+                _notify_finished(task_id, "下载目录不存在", False)
                 return
 
             publish_time = _normalize_publish_time(publish_time)
@@ -295,6 +438,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                 if not targets:
                     with lock:
                         download_tasks[task_id].update({"status": "error", "message": "无法获取图片下载地址"})
+                    _notify_finished(task_id, "无法获取图片下载地址", False)
                     return
 
                 total_files = len(targets)
@@ -309,6 +453,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                             "message": "已下载，跳过当前作品",
                             "video_path": str(existing_paths[0]),
                         })
+                    _notify_finished(task_id, "已下载，跳过当前作品", True)
                     _record_history(
                         video_id, video_title, video_page_url, author_nickname, author_id,
                         existing_paths, "images", publish_time,
@@ -373,11 +518,13 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                                 "status": "error",
                                 "message": "下载失败: {}".format(str(dl_err)),
                             })
+                        _notify_finished(task_id, "下载失败: {}".format(str(dl_err)), False)
                         return
 
                     if not temp_filepath.exists() or temp_filepath.stat().st_size == 0:
                         with lock:
                             download_tasks[task_id].update({"status": "error", "message": "下载失败，文件无效或为空"})
+                        _notify_finished(task_id, "下载失败，文件无效或为空", False)
                         return
                     try:
                         shutil.move(str(temp_filepath), str(final_filepath))
@@ -400,6 +547,13 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                         ),
                         "video_path": str(final_paths[0]),
                     })
+                _notify_finished(
+                    task_id,
+                    "下载完成！(共 {} 个文件, {:.1f}MB)".format(
+                        total_files, total_downloaded / 1024 / 1024
+                    ),
+                    True,
+                )
                 _record_history(
                     video_id, video_title, video_page_url, author_nickname, author_id,
                     final_paths, "images", publish_time,
@@ -417,6 +571,7 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                         "message": "已下载，跳过当前作品",
                         "video_path": str(existing_paths[0]),
                     })
+                _notify_finished(task_id, "已下载，跳过当前作品", True)
                 _record_history(
                     video_id, video_title, video_page_url, author_nickname, author_id,
                     existing_paths, media_type or "video", publish_time,
@@ -443,10 +598,12 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
             if not url and video_page_url:
                 with lock:
                     download_tasks[task_id]["message"] = "获取视频地址..."
+                _notify_progress(task_id)
                 url = get_video_detail(video_id)
             if not url:
                 with lock:
                     download_tasks[task_id].update({"status": "error", "message": "无法获取视频下载地址"})
+                _notify_finished(task_id, "无法获取视频下载地址", False)
                 return
 
             logger.info("Downloading: {}".format(video_title))
@@ -461,12 +618,14 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                         "status": "error",
                         "message": "下载失败: {}".format(str(dl_err)),
                     })
+                _notify_finished(task_id, "下载失败: {}".format(str(dl_err)), False)
                 return
 
             if not temp_filepath.exists() or temp_filepath.stat().st_size == 0:
                 logger.error("Temp file invalid or empty")
                 with lock:
                     download_tasks[task_id].update({"status": "error", "message": "下载失败，文件无效或为空"})
+                _notify_finished(task_id, "下载失败，文件无效或为空", False)
                 return
 
             logger.info("Temp file size: {} bytes".format(temp_filepath.stat().st_size))
@@ -486,13 +645,15 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
 
             if final_filepath.exists() and final_filepath.stat().st_size > 0:
                 logger.info("Final file verified, size: {} bytes".format(final_filepath.stat().st_size))
+                done_msg = "下载完成！({:.1f}MB)".format(downloaded / 1024 / 1024)
                 with lock:
                     download_tasks[task_id].update({
                         "status": "completed",
                         "progress": 100,
-                        "message": "下载完成！({:.1f}MB)".format(downloaded / 1024 / 1024),
+                        "message": done_msg,
                         "video_path": str(final_filepath),
                     })
+                _notify_finished(task_id, done_msg, True)
                 _record_history(video_id, video_title, video_page_url, author_nickname, author_id, final_filepath, media_type or "video", publish_time)
             else:
                 logger.error("Final file verification failed")
@@ -503,11 +664,13 @@ def download_video(video_id, video_title, download_url=None, video_page_url=None
                         pass
                 with lock:
                     download_tasks[task_id].update({"status": "error", "message": "下载失败，文件验证失败"})
+                _notify_finished(task_id, "下载失败，文件验证失败", False)
 
         except Exception as e:
             logger.error("Download exception: {}".format(traceback.format_exc()))
             with lock:
                 download_tasks[task_id].update({"status": "error", "message": "下载失败: {}".format(str(e))})
+            _notify_finished(task_id, "下载失败: {}".format(str(e)), False)
         finally:
             download_semaphore.release()
 

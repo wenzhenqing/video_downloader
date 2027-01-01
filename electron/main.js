@@ -153,7 +153,7 @@ function loadingPage() {
         justify-content: center;
         background: #0b1220;
         color: #e2e8f0;
-        font-family: "Microsoft YaHei", system-ui, sans-serif;
+        font-family: "MiSans VF", "MiSans", system-ui, sans-serif;
       }
       /* From Uiverse.io by mrhyddenn - https://uiverse.io/mrhyddenn/black-bullfrog-16
          MIT License, Copyright (c) mrhyddenn */

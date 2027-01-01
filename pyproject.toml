@@ -1,6 +1,6 @@
 [project]
 name = "douyin-downloader"
-version = "0.1.0"
+version = "1.0.1"
 description = "抖音短视频下载工具 - 无水印高清批量下载"
 authors = [
     { name = "wen", email = "3613351990@qq.com" }

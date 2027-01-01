@@ -90,7 +90,7 @@ class LoginActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1220"))
+            setBackgroundColor(Color.parseColor("#0A0A0A"))
         }
         // Android 15 强制全面屏（edge-to-edge），需要自己避开状态栏/导航栏，否则标题栏会压在状态栏下面
         root.setOnApplyWindowInsetsListener { view, insets ->

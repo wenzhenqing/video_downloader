@@ -1,10 +1,16 @@
 """前端静态资源与本地下载文件托管路由"""
 
+import mimetypes
+
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse
 
 from config import FRONTEND_DIST
 from tools.storage import get_download_dir, get_theme
+
+# Windows 注册表未登记 .woff2 时 FileResponse 会退回 application/octet-stream，
+# 显式声明字体 MIME，保证 MiSans 在各端 WebView 中稳定加载
+mimetypes.add_type("font/woff2", ".woff2")
 
 router = APIRouter()
 

@@ -96,16 +96,16 @@ export function Sidebar({ active, onSelect, user }: SidebarProps) {
               <img
                 src={user.avatar}
                 alt={user.nickname}
-                className="size-12 shrink-0 rounded-full border border-sidebar-border object-cover md:size-8"
+                className="size-12 shrink-0 rounded-full border border-sidebar-border object-cover md:size-10 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:border-transparent"
               />
               <div className="min-w-0 leading-snug group-data-[collapsible=icon]:hidden">
                 <div className="flex items-center gap-1.5 md:gap-1">
-                  <span className="truncate text-[17px] font-semibold md:text-[13px]">
+                  <span className="truncate text-[17px] font-semibold md:text-[15px]">
                     {user.nickname}
                   </span>
-                  <ExternalLink className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 md:size-3" />
+                  <ExternalLink className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                 </div>
-                <div className="max-w-[160px] truncate text-[13px] text-muted-foreground md:max-w-[120px] md:text-[10px]">
+                <div className="max-w-[160px] truncate text-[13px] text-muted-foreground md:max-w-[130px] md:text-xs">
                   抖音号：{user.unique_id || "—"}
                 </div>
               </div>

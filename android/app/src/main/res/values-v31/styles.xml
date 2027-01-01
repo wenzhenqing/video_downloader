@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Android 12+ 系统强制显示启动画面（SplashScreen）。
+        这里显式指定与原生加载页相同的深色底和应用图标：
+        「系统启动画面（图标）→ 原生加载动画 → 应用首屏」三段背景色一致，过渡更连贯。
+    -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:statusBarColor">@color/app_bg</item>
+        <item name="android:navigationBarColor">@color/app_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/app_bg</item>
+        <!-- 用自适应图标：系统会自动套圆形蒙版（粉色渐变圆底 + 白色箭头），与桌面图标形状一致 -->
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

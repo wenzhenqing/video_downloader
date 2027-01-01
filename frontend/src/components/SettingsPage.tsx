@@ -20,6 +20,7 @@ import {
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { GithubIcon } from "@/components/Header"
 import {
   Dialog,
   DialogContent,
@@ -406,6 +407,20 @@ export function SettingsPage({
         </Button>
       </section>
 
+      {/* 项目地址 */}
+      <footer className="mt-4 pb-2 text-center">
+        <a
+          href="https://github.com/wenzhenqing/video_downloader"
+          target="_blank"
+          rel="noreferrer"
+          title="打开项目 GitHub 仓库"
+          className="inline-flex max-w-full items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-primary"
+        >
+          <GithubIcon className="size-4 shrink-0" />
+          <span className="break-all">github.com/wenzhenqing/video_downloader</span>
+        </a>
+      </footer>
+
       <Dialog
         open={cookieDialogOpen}
         onOpenChange={(nextOpen) => {
@@ -426,7 +441,7 @@ export function SettingsPage({
             rows={8}
             spellCheck={false}
             onFocus={(e) => e.currentTarget.select()}
-            className="w-full resize-none rounded-lg border border-border bg-background p-3 font-mono text-[12px] leading-relaxed break-all text-foreground outline-none focus:ring-2 focus:ring-primary/40"
+            className="w-full resize-none rounded-lg border border-border bg-background p-3 text-[12px] leading-relaxed break-all text-foreground outline-none focus:ring-2 focus:ring-primary/40"
           />
           <div className="mt-3 flex gap-2">
             <Button

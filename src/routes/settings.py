@@ -1,7 +1,9 @@
 """设置、目录选择与打开下载目录相关路由"""
 
+import asyncio
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -19,6 +21,66 @@ from tools.storage import (
 )
 
 router = APIRouter()
+
+
+def _windows_reveal_file(target: Path) -> bool:
+    """用 Windows Shell API 打开资源管理器并选中 target 文件。
+
+    相比 `explorer /select,"path"` 命令：文件所在文件夹已经打开时会复用现有窗口并把选中项
+    切到目标文件，不会再出现“只激活旧窗口、没选中文件”的情况；路径包含 #、@、中文、全角
+    符号时也能准确定位。返回 False 表示调用失败，由调用方回退 explorer 命令。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+        shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell32.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p,
+            wintypes.UINT,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+
+        # SHOpenFolderAndSelectItems 要求调用线程初始化 COM；已初始化过会返回 S_FALSE，可忽略
+        coinit = ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+        try:
+            pidl = shell32.ILCreateFromPathW(str(target))
+            if not pidl:
+                return False
+            try:
+                # cidl=0 时 pidl 指向要选中的项目本身，系统会打开其所在文件夹并高亮该文件
+                return shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0) >= 0
+            finally:
+                shell32.ILFree(pidl)
+        finally:
+            if coinit in (0, 1):  # S_OK / S_FALSE：与 CoInitializeEx 配对释放
+                ole32.CoUninitialize()
+    except Exception:
+        return False
+
+
+def _reveal_on_desktop(target: Path) -> None:
+    """桌面端在系统文件管理器中定位 target：目标是文件时选中它，是文件夹时直接打开。"""
+    if sys.platform == "win32":
+        if target.is_file():
+            if _windows_reveal_file(target):
+                return
+            subprocess.Popen('explorer /select,"{}"'.format(str(target)))
+        else:
+            subprocess.Popen('explorer "{}"'.format(str(target)))
+        return
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(target)] if target.is_file() else ["open", str(target)])
+        return
+    # Linux 等桌面环境没有统一的“定位并选中文件”接口，打开所在目录
+    folder = target.parent if target.is_file() else target
+    subprocess.Popen(["xdg-open", str(folder)])
 
 
 @router.get("/api/settings")
@@ -109,7 +171,7 @@ def open_downloads():
         path = str(get_download_dir())
         if not os.path.exists(path):
             path = os.path.dirname(path)
-        subprocess.Popen('explorer "{}"'.format(path))
+        _reveal_on_desktop(Path(path))
         return {"success": True}
     except Exception as e:
         return {"success": False, "message": str(e)}
@@ -137,10 +199,8 @@ async def open_path(request: Request):
         except Exception as e:
             return {"success": False, "message": str(e)}
     try:
-        if target.is_file():
-            subprocess.Popen('explorer /select,"{}"'.format(str(target)))
-        else:
-            subprocess.Popen('explorer "{}"'.format(str(folder)))
+        # Shell API / 打开文件管理器都会阻塞调用线程，放到工作线程执行，避免卡住事件循环
+        await asyncio.to_thread(_reveal_on_desktop, target)
         return {"success": True}
     except Exception as e:
         return {"success": False, "message": str(e)}

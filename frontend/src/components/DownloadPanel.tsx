@@ -51,22 +51,22 @@ export function DownloadPanel({ open, tasks, onClose, onGoToDownloads }: Downloa
         showOverlay={false}
         className="fixed top-auto right-3 bottom-3 left-3 z-400 flex max-h-[calc(100dvh-1.5rem)] w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-[0_8px_40px_rgba(0,0,0,0.5)] sm:right-6 sm:bottom-6 sm:left-auto sm:w-[380px] sm:max-w-[calc(100vw-3rem)]"
       >
-        <DialogHeader className="shrink-0 gap-0 border-b border-border/60 px-4 py-3.5 pr-12 sm:px-5 sm:py-4">
-          <div className="flex items-center justify-between gap-2">
-            <DialogTitle className="flex items-center gap-1.5 text-sm font-semibold">
-              <Download className="size-4 text-primary" />
-              下载进度
-            </DialogTitle>
+        <DialogHeader className="relative shrink-0 gap-0 border-b border-border/60 px-4 py-3.5 pr-12 sm:px-5 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={onGoToDownloads}
               title="关闭弹窗并前往下载页"
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border/60 bg-secondary/50 px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-primary"
+              className="flex shrink-0 items-center gap-1 rounded-lg border border-border/60 bg-secondary/50 px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-primary"
             >
               下载页
               <ArrowUpRight className="size-3.5" />
             </button>
           </div>
+          <DialogTitle className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 px-14 text-sm font-semibold">
+            <Download className="size-4 shrink-0 text-primary" />
+            <span className="truncate">下载进度</span>
+          </DialogTitle>
           <DialogDescription className="sr-only">视频下载任务进度</DialogDescription>
         </DialogHeader>
 

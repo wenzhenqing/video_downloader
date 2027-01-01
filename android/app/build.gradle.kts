@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.chaquo.python")
+}
+
+// release 签名配置：读取 android/key.properties（由 make apk-release 首次运行时自动生成，也可自行填写）
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -12,8 +22,8 @@ android {
         applicationId = "com.wen.douyin.downloader"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         ndk {
             // arm64-v8a 供真机；x86_64 供电脑上的 Android 模拟器（体积会增大）
@@ -21,9 +31,21 @@ android {
         }
     }
 
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -83,6 +105,22 @@ tasks.register<Copy>("releaseDebugApk") {
     from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
     into(rootProject.projectDir.parentFile.resolve("release"))
     rename { "DouyinDownloader-Android-debug.apk" }
+}
+
+// 供 make apk-release 调用：构建已签名的 release APK 并复制到仓库根目录 release/
+tasks.register<Copy>("releaseApk") {
+    dependsOn("assembleRelease")
+    val signedApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    from(signedApk)
+    into(rootProject.projectDir.parentFile.resolve("release"))
+    rename { "DouyinDownloader-Android-release.apk" }
+    doFirst {
+        if (!signedApk.get().asFile.exists()) {
+            throw GradleException(
+                "未找到已签名的 release APK（${signedApk.get().asFile}），请检查 android/key.properties 签名配置"
+            )
+        }
+    }
 }
 
 chaquopy {

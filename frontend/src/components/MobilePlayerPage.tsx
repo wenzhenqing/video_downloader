@@ -111,7 +111,7 @@ export function MobilePlayerPage({ open, onClose, header, headerRight, children,
           type="button"
           onClick={onClose}
           aria-label="返回"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors active:bg-white/25"
+          className="flex size-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition-colors active:bg-white/25"
         >
           <ArrowLeft className="size-5" />
         </button>

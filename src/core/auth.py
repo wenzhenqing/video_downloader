@@ -19,6 +19,31 @@ login_cancel_event = threading.Event()
 # sid_tt、uid_tt、passport_csrf_token 等在未登录访问首页时也会被种下，不能作为登录标志。
 LOGIN_COOKIE_KEYS = ("sessionid", "sessionid_ss")
 
+# 用户手动关闭浏览器后，Selenium 通常会抛出带这些关键字的异常（窗口 / 会话 / 进程已不存在）
+_BROWSER_CLOSED_HINTS = (
+    "no such window",
+    "target window already closed",
+    "chrome not reachable",
+    "invalid session id",
+    "not connected to devtools",
+    "disconnected",
+    "browsing context has been discarded",
+    "session deleted",
+)
+
+
+def _browser_closed(driver, error=None):
+    """判断用户是否已关闭打开登录用的浏览器：先看异常信息，再兜底检查窗口句柄"""
+    message = str(error or "").lower()
+    if any(hint in message for hint in _BROWSER_CLOSED_HINTS):
+        return True
+    if driver is None:
+        return False
+    try:
+        return not driver.window_handles
+    except Exception:
+        return True
+
 
 def get_login_cookie_from_selenium(cancel_event=None):
     """通过 Selenium 打开抖音官网，让用户扫码登录，登录成功后自动保存 Cookie。
@@ -84,7 +109,11 @@ def get_login_cookie_from_selenium(cancel_event=None):
                         break
                 else:
                     stable_count = 0
-            except Exception:
+            except Exception as e:
+                # 用户关闭了登录浏览器：立即中止本次登录，前端回到上一步
+                if _browser_closed(driver, e):
+                    logger.info("Browser closed by user, aborting login.")
+                    return False, "", "浏览器已关闭，已取消登录"
                 # 页面切换/加载过程中读取失败，继续等待
                 continue
 
@@ -110,6 +139,9 @@ def get_login_cookie_from_selenium(cancel_event=None):
         return True, cookie_str, "登录成功，已自动保存 Cookie"
 
     except Exception as e:
+        if _browser_closed(driver, e):
+            logger.info("Browser closed by user, aborting login.")
+            return False, "", "浏览器已关闭，已取消登录"
         logger.error("Auto login failed: {}".format(traceback.format_exc()))
         msg = str(e)
         if "chromedriver" in msg.lower() or "session not created" in msg.lower():

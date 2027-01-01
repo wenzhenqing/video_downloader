@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    自适应图标（Android 8+）：桌面按设备形状（圆形/方圆等）对整体做圆角蒙版，
+    不再依赖图标 PNG 自带的圆角，各厂商桌面表现一致。
+    background = 满幅粉色渐变底；foreground = 居中留白的下载箭头 + 青色星光。
+    Android 8.0 以下回退使用 mipmap/ic_launcher.png（自带圆角的整图）。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/app_icon_bg" />
+    <foreground android:drawable="@drawable/app_icon_fg" />
+</adaptive-icon>

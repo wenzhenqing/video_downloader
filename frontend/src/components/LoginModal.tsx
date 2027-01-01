@@ -160,7 +160,7 @@ export function LoginModal({
                 autoCapitalize="off"
                 autoCorrect="off"
                 placeholder="sessionid=...; ttwid=...; ... 或 JSON 文件内容"
-                className="w-full resize-none rounded-lg border border-border bg-background p-3 pr-9 font-mono text-[12px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/40"
+                className="w-full resize-none rounded-lg border border-border bg-background p-3 pr-9 text-[12px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/40"
               />
               {cookieText && (
                 <button

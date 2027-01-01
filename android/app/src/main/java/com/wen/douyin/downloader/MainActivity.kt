@@ -49,6 +49,7 @@ class MainActivity : Activity() {
         private const val REQ_LOGIN = 1001
         private const val REQ_STORAGE = 1002
         private const val REQ_FILE_CHOOSER = 1003
+        private const val REQ_NOTIFICATIONS = 1004
         // 抖音 App 包名与深链 scheme
         private const val DOUYIN_PACKAGE = "com.ss.android.ugc.aweme"
         private const val DOUYIN_SCHEME = "snssdk1128"
@@ -58,13 +59,21 @@ class MainActivity : Activity() {
         // 本地记录主题，启动加载页 / WebView 首帧背景与上次主题保持一致，避免浅色主题启动闪黑
         private const val PREFS_NAME = "app_settings"
         private const val KEY_DARK_MODE = "dark_mode"
-        private const val COLOR_DARK_BG = "#0B1220"
+        private const val COLOR_DARK_BG = "#0A0A0A"
         private const val COLOR_LIGHT_BG = "#FAFAFA"
     }
 
     private var webView: WebView? = null
+    private var rootView: FrameLayout? = null
     // 状态栏高度（CSS px），由 WindowInsets 更新，通过 JS 桥接交给网页侧做上边距
     private var statusBarHeightCss: Float = 0f
+    // 已推送给当前 WebView 的状态栏高度，避免 insets 重复回调时反复执行 JS
+    private var webStatusBarHeightCss: Float = -1f
+    // 最近一次 insets 回调拿到的状态栏高度（px），WebView 延迟创建后用它补推送
+    private var statusBarTopPx: Int = 0
+    // 后台启动 Python / 后端失败标记：让等待线程立即结束，不必干等超时
+    @Volatile
+    private var backendFailed = false
     private var loadingView: View? = null
     private var loadingDismissed = false
     private var loadingText: TextView? = null
@@ -84,13 +93,13 @@ class MainActivity : Activity() {
             .getBoolean(KEY_DARK_MODE, true)
         // 内容铺满整个屏幕（含状态栏后面的区域），顶部留白交给网页侧按状态栏高度预留
         applyEdgeToEdge()
-        if (!Python.isStarted()) {
-            Python.start(AndroidPlatform(this))
-        }
-        host = AndroidHost(this)
-        port = findFreePort()
 
+        // 启动阶段主线程只做轻量的 UI 构建就立刻返回，让首帧（加载动画）尽快画出来；
+        // Python 运行时、WebView 初始化与后端服务全部挪到后台/之后执行（见 startBackend）。
+        // 注意：Application 已改为轻量的 App，不再由 PyApplication 在 Application.onCreate
+        // 里同步 Python.start()，否则主线程会在首帧前被堵住数秒，只剩主题背景色的空窗口。
         val root = FrameLayout(this)
+        rootView = root
         // 顶部不再由原生加内边距：WebView 直接铺到状态栏后面，页面顶栏的玻璃背景可以延伸过去；
         // 状态栏高度通过 JS 桥接同步给网页，由页面自己给顶部内容加上边距，避免被状态栏遮挡
         root.setOnApplyWindowInsetsListener { view, insets ->
@@ -120,30 +129,27 @@ class MainActivity : Activity() {
             // 低版本仍在原生侧预留底部导航栏，避免底部 Tab 被系统手势条/按键栏压住
             val bottomPad = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) 0 else bottom
             view.setPadding(left, 0, right, bottomPad)
+            statusBarTopPx = top
             updateStatusBarHeight(top)
             insets
         }
-        val web = WebView(this).apply { setBackgroundColor(pageBackgroundColor()) }
-        root.addView(web, FrameLayout.LayoutParams(MATCH, MATCH))
         val loading = buildLoadingView()
         loadingView = loading
         root.addView(loading, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
         applyStatusBarStyle(initialDarkMode)
-        webView = web
         root.requestApplyInsets()
 
-        // 提前绑定 Python 桥接，供登录/设置等接口调用原生能力
-        try {
-            Python.getInstance().getModule("android_bridge").callAttr("set_host", host)
-        } catch (t: Throwable) {
-            Log.e(TAG, "bind android_bridge failed", t)
-        }
+        host = AndroidHost(this)
+        port = findFreePort()
 
         // 未授权时申请「所有文件访问权限」，以便把视频保存到公共「下载」目录
         if (!hasStorageAccess()) {
             requestStorageAccess()
         }
+
+        // Android 13+ 申请通知权限：下载进度需要展示在系统通知栏
+        requestNotificationPermissionIfNeeded()
 
         val downloadDir = if (hasStorageAccess()) publicDownloadDir() else fallbackDownloadDir()
         currentDownloadDir = downloadDir
@@ -153,8 +159,39 @@ class MainActivity : Activity() {
             ?.absolutePath
             ?: ""
 
+        startBackend(downloadDir, ffmpegPath)
+    }
+
+    /** Android 13+ 需要运行时申请通知权限，下载进度才能显示在通知栏 */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            try {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_NOTIFICATIONS,
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "request notification permission failed", t)
+            }
+        }
+    }
+
+    /**
+     * 在后台线程启动 Python 运行时与内置 FastAPI 后端，端口探活成功后再创建 WebView 加载前端。
+     * 这些工作都耗时较长，全部移出 onCreate，保证加载动画先显示出来。
+     */
+    private fun startBackend(downloadDir: File, ffmpegPath: String) {
         Thread({
             try {
+                // Chaquopy 运行时首次加载要解包标准库与依赖，耗时可达数秒，必须放在后台线程
+                if (!Python.isStarted()) {
+                    Python.start(AndroidPlatform(applicationContext))
+                }
+                // 提前绑定 Python 桥接，供登录/设置等接口调用原生能力
+                Python.getInstance().getModule("android_bridge").callAttr("set_host", host)
                 downloadDir.mkdirs()
                 dataDir().mkdirs()
                 copyAssets("frontend/dist", frontendDir())
@@ -170,6 +207,7 @@ class MainActivity : Activity() {
                 )
             } catch (t: Throwable) {
                 Log.e(TAG, "failed to start python backend", t)
+                backendFailed = true
             }
         }, "backend-startup").start()
 
@@ -178,6 +216,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (ready) {
+                    val web = ensureWebView()
                     setupWebView(web)
                     web.loadUrl("http://127.0.0.1:$port/")
                     // 加载页不在这里立即隐藏：此时 WebView 还没完成首帧绘制，
@@ -192,6 +231,22 @@ class MainActivity : Activity() {
                 }
             }
         }, "backend-wait").start()
+    }
+
+    /**
+     * 延迟创建 WebView：WebView 首次初始化（加载系统 WebView 实现）本身也要几百毫秒，
+     * 放到加载页已经显示出来之后再做，避免拖慢首帧。
+     * 创建后插在容器最底层，加载页继续盖在它上面，直到前端首帧就绪。
+     */
+    private fun ensureWebView(): WebView {
+        webView?.let { return it }
+        val web = WebView(this).apply { setBackgroundColor(pageBackgroundColor()) }
+        rootView?.addView(web, 0, FrameLayout.LayoutParams(MATCH, MATCH))
+        webView = web
+        // WebView 里还没写过状态栏高度：用最近一次 insets 的值补推给网页
+        webStatusBarHeightCss = -1f
+        updateStatusBarHeight(statusBarTopPx)
+        return web
     }
 
     private fun pageBackgroundColor(): Int =
@@ -275,9 +330,10 @@ class MainActivity : Activity() {
      */
     private fun updateStatusBarHeight(topPx: Int) {
         val cssPx = topPx / resources.displayMetrics.density
-        if (cssPx == statusBarHeightCss) return
         statusBarHeightCss = cssPx
         val web = webView ?: return
+        if (cssPx == webStatusBarHeightCss) return
+        webStatusBarHeightCss = cssPx
         val js = "document.documentElement.style.setProperty('--status-bar-height','${cssPx}px')"
         web.post {
             if (!isFinishing && !isDestroyed) web.evaluateJavascript(js, null)
@@ -303,6 +359,14 @@ class MainActivity : Activity() {
                 .putBoolean(KEY_DARK_MODE, dark)
                 .apply()
             runOnUiThread { applyStatusBarStyle(dark) }
+        }
+
+        /** H5 退出确认框里点了「确认」：退出应用回到桌面 */
+        @JavascriptInterface
+        fun confirmExit() {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) performExit()
+            }
         }
     }
 
@@ -508,7 +572,26 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * 已在最外层页面按返回键：通知 H5 页面弹出退出确认框（确认/取消都在网页侧渲染）。
+     * 网页未就绪（如还在加载页）时 WebView 为空，直接退出。
+     */
     private fun exitFromBack() {
+        if (isFinishing || isDestroyed) return
+        val web = webView
+        if (web == null) {
+            performExit()
+            return
+        }
+        web.evaluateJavascript(
+            "(function(){try{return window.__requestExitConfirm?window.__requestExitConfirm():null}catch(e){return null}})()"
+        ) { result ->
+            // 网页侧没有注册退出确认回调（理论不会发生，兜底）：直接退出
+            if (result == "null" && !isFinishing && !isDestroyed) performExit()
+        }
+    }
+
+    private fun performExit() {
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
@@ -673,6 +756,8 @@ class MainActivity : Activity() {
     private fun waitForBackend(port: Int, timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            // 后台启动已失败时无需继续等（否则要空等满 60 秒才提示错误）
+            if (backendFailed) return false
             try {
                 val conn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
                 conn.connectTimeout = 1500

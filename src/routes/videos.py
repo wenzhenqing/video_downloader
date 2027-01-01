@@ -141,12 +141,20 @@ def video_author(video_id: str):
     uid = str(author.get("uid") or "").strip()
     sec_uid = (author.get("sec_uid") or "").strip()
     homepage = "https://www.douyin.com/user/{}".format(sec_uid) if sec_uid else ""
+    avatar = ""
+    for key in ("avatar_thumb", "avatar_medium", "avatar_larger", "avatar_large"):
+        av = author.get(key) or {}
+        url_list = av.get("url_list", []) if isinstance(av, dict) else []
+        if url_list:
+            avatar = url_list[0]
+            break
     return {
         "success": True,
         "nickname": nickname,
         "unique_id": unique_id,
         "uid": uid,
         "homepage": homepage,
+        "avatar": avatar,
     }
 
 

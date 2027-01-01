@@ -2,4 +2,10 @@
 <resources>
     <string name="app_name">抖音下载器</string>
     <string name="login_title">登录抖音</string>
+    <string name="notification_channel_downloads">下载进度</string>
+    <string name="notification_channel_download_result">下载完成通知</string>
+    <string name="notification_channel_download_result_desc">下载任务结束时的结果提醒（悬浮通知）</string>
+    <string name="notification_downloading">正在下载</string>
+    <string name="notification_download_done">下载完成</string>
+    <string name="notification_download_failed">下载失败</string>
 </resources>

@@ -51,3 +51,23 @@ def get_clipboard():
         return str(_host.getClipboardText() or "")
     except Exception:
         return ""
+
+
+def notify_download_progress(text, progress=-1.0):
+    """下载进行中：把整批任务的总进度同步到系统通知栏（progress 取 0~100，其他值表示不定进度）"""
+    if _host is None:
+        return
+    try:
+        _host.notifyDownloadProgress(str(text), float(progress))
+    except Exception:
+        pass
+
+
+def notify_download_finished(title, text):
+    """下载结束：通知栏展示整批任务的汇总结果（全部完成 / 部分失败 / 全部失败）"""
+    if _host is None:
+        return
+    try:
+        _host.notifyDownloadFinished(str(title), str(text))
+    except Exception:
+        pass

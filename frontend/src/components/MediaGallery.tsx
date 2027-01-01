@@ -358,7 +358,7 @@ export function MediaGallery({
             >
               <ChevronRight className="size-5" />
             </button>
-            <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] text-white backdrop-blur">
+            <span className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] text-white backdrop-blur">
               {currentIndex + 1} / {total}
             </span>
           </>

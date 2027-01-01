@@ -1,3 +1,4 @@
+@import "misans/lib/Normal/MiSansVF.min.css";
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark *));
@@ -5,6 +6,11 @@
 /* ===== 白天主题（默认，Material Design 3 Light）===== */
 :root {
   --radius: 0.75rem;
+
+  /* 全站统一使用 MiSans（可变字体，随前端产物本地打包，离线可用） */
+  --font-ui:
+    "MiSans VF", "MiSans", "PingFang SC", "Microsoft YaHei",
+    "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 
   /* 顶部状态栏高度：Android 端由原生桥接写入内联值（CSS px），
      网页 / PWA 回退到 safe-area-inset-top */
@@ -111,6 +117,11 @@
 }
 
 @theme inline {
+  /* Tailwind 的 font-sans / font-serif / font-mono 也统一指向 MiSans */
+  --font-sans: var(--font-ui);
+  --font-serif: var(--font-ui);
+  --font-mono: var(--font-ui);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -164,15 +175,33 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family:
-      -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue",
-      "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: var(--font-ui);
     -webkit-font-smoothing: antialiased;
     -webkit-tap-highlight-color: transparent;
     overflow-x: clip;
     transition:
       background-color 0.3s ease,
       color 0.3s ease;
+  }
+
+  /* 全局禁用文本 / 元素选中（含移动端长按选中与 iOS 长按菜单），
+     让网页更接近原生 App 的交互；输入类控件保持可选中可编辑，
+     个别需要复制的区域可单独加 select-text 工具类恢复选中 */
+  html,
+  body {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 }
 
@@ -213,7 +242,7 @@
   scrollbar-width: none;
 }
 
-/* 液态玻璃吸顶栏 */
+/* 液态玻璃材质：顶部导航栏 */
 .liquid-glass {
   background:
     linear-gradient(
@@ -226,15 +255,11 @@
     ),
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--background) 62%, transparent),
-      color-mix(in srgb, var(--background) 42%, transparent)
+      color-mix(in srgb, var(--background) 38%, transparent),
+      color-mix(in srgb, var(--background) 22%, transparent)
     );
   -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.08);
   backdrop-filter: blur(22px) saturate(190%) brightness(1.08);
-  border-bottom: none;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--foreground) 16%, transparent),
-    0 10px 28px -14px rgb(0 0 0 / 0.45);
 }
 
 .dark .liquid-glass {
@@ -249,15 +274,29 @@
     ),
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--background) 55%, transparent),
-      color-mix(in srgb, var(--background) 35%, transparent)
+      color-mix(in srgb, var(--background) 32%, transparent),
+      color-mix(in srgb, var(--background) 18%, transparent)
     );
   -webkit-backdrop-filter: blur(24px) saturate(200%) brightness(1.15);
   backdrop-filter: blur(24px) saturate(200%) brightness(1.15);
+}
+
+.liquid-glass {
   border-bottom: none;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 12px 32px -14px rgb(0 0 0 / 0.7);
+  box-shadow: none;
+}
+
+/* 顶部导航栏（Header）桌面端加下边框；底部悬浮 Tab 胶囊与侧边抽屉不使用该边框 */
+header.liquid-glass {
+  border-bottom: 1px solid var(--border);
+}
+
+/* 移动端导航栏移除下边框与阴影，与内容区无缝衔接 */
+@media (max-width: 767px) {
+  header.liquid-glass {
+    border-bottom: none;
+    box-shadow: none;
+  }
 }
 
 /* 卡片日期角标：液态玻璃 */
@@ -473,13 +512,24 @@ html[data-nav-direction="tab"]::view-transition-new(root) {
   display: none;
 }
 
-/* 移动端列表底部内边距：滚动到底时最后一行不被底部悬浮「下载选中」按钮遮挡（桌面端无此按钮） */
+/* 下载页：滚动容器铺满整屏（不再预留底部 Tab 栏高度的 padding），
+   底部留白改由列表内容自身承担，让列表项可以一直滚动到悬浮 Tab 栏下方 */
+.mobile-root-carousel .mobile-page-scroll.mobile-page-scroll-full {
+  padding-bottom: 0;
+}
+
+/* 移动端列表底部内边距：默认只留少量空隙；选中后出现悬浮「下载选中」按钮时再预留按钮高度（桌面端无此按钮） */
 .list-bottom-safe {
-  padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+.list-bottom-safe.has-floating-action {
+  padding-bottom: calc(3.5rem + env(safe-area-inset-bottom));
 }
 
 @media (min-width: 768px) {
-  .list-bottom-safe {
+  .list-bottom-safe,
+  .list-bottom-safe.has-floating-action {
     padding-bottom: 0;
   }
 }

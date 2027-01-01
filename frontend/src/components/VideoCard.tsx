@@ -123,12 +123,12 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
             e.stopPropagation()
             onPreview()
           }}
-          className="absolute top-1/2 left-1/2 z-10 size-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 text-white opacity-80 backdrop-blur transition-opacity hover:bg-primary hover:text-primary-foreground sm:size-12 md:opacity-0 md:group-hover:opacity-100"
+          className="absolute top-1/2 left-1/2 z-10 size-12 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 text-white opacity-80 backdrop-blur transition-opacity hover:bg-primary hover:text-primary-foreground sm:size-12 md:opacity-0 md:group-hover:opacity-100"
         >
           {isImagePost && !(hasLive && imageCount === 1) ? (
-            <Images className="size-5 sm:size-6" />
+            <Images className="size-6 sm:size-6" />
           ) : (
-            <Play className="size-5 pl-0.5 sm:size-6" />
+            <Play className="size-6 pl-0.5 sm:size-6" />
           )}
         </Button>
       </div>
@@ -182,41 +182,45 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
             )}
           </div>
         )}
-        <div className="mt-1.5 flex gap-1.5">
-          {video.url && (
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-9 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-primary sm:h-8"
-            >
-              <a
-                href={video.url}
-                target="_blank"
-                rel="noreferrer"
-                title={isImagePost ? "查看原作品" : "查看原视频"}
-                onClick={(e) => e.stopPropagation()}
+        {(video.url || !video.downloaded) && (
+          <div className="mt-1.5 flex gap-1.5">
+            {video.url && (
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-9 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-primary sm:h-8"
               >
-                <ExternalLink className="size-3.5 shrink-0" />
-                <span className="truncate">{isImagePost ? "原作品" : "原视频"}</span>
-              </a>
-            </Button>
-          )}
-          <Button
-            variant="success"
-            size="sm"
-            title={isImagePost ? "下载该作品" : "下载该视频"}
-            disabled={video.downloaded}
-            onClick={(e) => {
-              e.stopPropagation()
-              if (!video.downloaded) onDownload()
-            }}
-            className="h-9 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs sm:h-8"
-          >
-            <Download className="size-3.5 shrink-0" />
-            <span className="truncate">{video.downloaded ? "已下载" : "下载"}</span>
-          </Button>
-        </div>
+                <a
+                  href={video.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={isImagePost ? "查看原作品" : "查看原视频"}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <ExternalLink className="size-3.5 shrink-0" />
+                  <span className="truncate">{isImagePost ? "原作品" : "原视频"}</span>
+                </a>
+              </Button>
+            )}
+            {/* 已下载的视频不再显示下载按钮，仅保留「已下载」角标 */}
+            {!video.downloaded && (
+              <Button
+                variant="success"
+                size="sm"
+                title={isImagePost ? "下载该作品" : "下载该视频"}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDownload()
+                }}
+                className="h-9 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs sm:h-8"
+              >
+                <Download className="size-3.5 shrink-0" />
+                <span className="truncate">下载</span>
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </motion.div>
   )

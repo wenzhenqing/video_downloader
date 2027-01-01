@@ -2,6 +2,12 @@
 
 一个抖音视频无水印、高清晰度下载工具，支持 Windows 桌面端、浏览器模式与 Android 端。前端基于 React + Vite + Tailwind CSS，后端基于 FastAPI，桌面端基于 Electron（Nuitka 编译后端），Android 端基于 Chaquopy（APK 内嵌 Python 后端 + 原生 WebView），支持扫码登录 / Cookie 导入、批量获取博主的作品（视频与图文/图集/实况动图）、喜欢、关注、收藏列表浏览、M3U8 链接下载与下载历史管理。
 
+windows桌面端（[下载](./files/demo.pdf)）
+![windows](/static/home_light.png)
+![windows](/static/home_dark.png)
+Andorid端（[下载](./files/demo.pdf)）
+![Andorid](/static/andorid_liht.png) ![Andorid端](/static/andorid_dark.png)
+
 ## 技术栈
 
 | 层          | 技术                                                                                                                 |
@@ -197,6 +203,10 @@ Android 端是独立工程（`android/`），**不会改动桌面端的构建与
 # 一条命令：构建前端 -> Chaquopy 打包 -> 输出 release/DouyinDownloader-Android-debug.apk
 make apk
 
+# 打包 Android 正式包（release 签名）：输出 release/DouyinDownloader-Android-release.apk
+# 首次运行会自动生成签名密钥 android/douyin-release.jks 与 android/key.properties（均不入库，请备份）
+make apk-release
+
 # 或分步执行
 make build
 cd android && "C:/path/to/jdk17/bin/java" -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain releaseDebugApk
@@ -207,7 +217,7 @@ adb install -r release/DouyinDownloader-Android-debug.apk
 
 说明与限制：
 
-- APK 同时包含 `arm64-v8a`（真机）与 `x86_64`（电脑模拟器），如需减小体积可在 `android/app/build.gradle.kts` 的 `abiFilters` 中删去不需要的 ABI；产物是 debug 签名，可直接安装，正式分发需自行配置 release 签名。
+- APK 同时包含 `arm64-v8a`（真机）与 `x86_64`（电脑模拟器），如需减小体积可在 `android/app/build.gradle.kts` 的 `abiFilters` 中删去不需要的 ABI；`make apk` 产物是 debug 签名，可直接安装；正式分发用 `make apk-release`，它读取 `android/key.properties` 做 release 签名（首次运行自动生成密钥，也可手动填写自己的 keystore 路径/密码/别名），签名密钥与密码文件已加入 `.gitignore`，请自行备份（丢失后无法覆盖升级已安装版本）。
 - Gradle Wrapper 的 `distributionUrl` 已指向腾讯镜像（`mirrors.cloud.tencent.com/gradle/gradle-8.9-bin.zip`），避免访问 `services.gradle.org` 卡住。
 - 依赖下载与 Gradle 构建首次较慢；`android/local.properties` 与 `android/app/build/` 等产物已加入 `.gitignore`。
 - 登录页由应用内 WebView 加载，若抖音对 WebView 环境出现验证码/风控，需要在登录页手动完成；Android 端没有桌面 Chrome/chromedriver。
@@ -280,7 +290,6 @@ make clean
 3. 点击「开始下载」，任务会经历「解析中 → 下载分片 → 合并转 MP4」，完成后自动保存为 `下载目录/链接下载/文件名.mp4`，并记入「获取记录」。
 4. 部分站点有防盗链或需要登录鉴权，可在「高级选项」中填写 Referer / Cookie；失败的链接可点击「重试」。
 
-
 ## 后端接口一览
 
 | 方法       | 路径                              | 说明                                                                     |
@@ -309,6 +318,7 @@ make clean
 | GET / POST | `/api/settings`                   | 读取 / 保存下载目录设置                                                  |
 | POST       | `/api/browse_folder`              | 弹出系统目录选择框                                                       |
 | POST       | `/api/open_downloads`             | 在资源管理器中打开下载目录                                               |
+| POST       | `/api/open_path`                  | 打开文件所在目录并选中目标文件（Android 端打开所在文件夹）               |
 | POST       | `/api/clear_cache`                | 清除下载历史与残留临时文件（不删除已下载的视频）                         |
 | POST       | `/api/url_probe`                  | 解析 M3U8 链接（标题 / 时长 / 分片数 / 清晰度 / 加密方式）               |
 | POST       | `/api/url_download`               | 创建 M3U8 下载任务（分片下载 → 合并 → 转 MP4）                           |

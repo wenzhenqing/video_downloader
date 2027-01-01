@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils"
 export interface MobileCarouselSlide {
   key: string
   content: ReactNode
+  /** 追加到该页滚动容器上的类名（如取消底部留白让列表铺满整屏） */
+  scrollClassName?: string
 }
 
 interface MobileRootCarouselProps {
@@ -92,7 +94,7 @@ export function MobileRootCarousel({
               ref={(el) => {
                 scrollElsRef.current[slide.key] = el
               }}
-              className="mobile-page-scroll"
+              className={cn("mobile-page-scroll", slide.scrollClassName)}
               onScroll={(event) => {
                 // 隐藏（display:none）期间部分 WebView 会把 scrollTop 重置为 0，此时不覆盖已保存位置
                 if (!visibleRef.current) return

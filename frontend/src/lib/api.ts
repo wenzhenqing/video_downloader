@@ -200,6 +200,7 @@ export const api = {
     unique_id?: string
     uid?: string
     homepage?: string
+    avatar?: string
   }> {
     return request(`/api/video_author/${encodeURIComponent(videoId)}`)
   },

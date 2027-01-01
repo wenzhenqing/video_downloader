@@ -24,8 +24,19 @@ import java.util.concurrent.atomic.AtomicReference
 class AndroidHost(private val activity: MainActivity) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val loginResult = AtomicReference("")
+    private val notifier by lazy { DownloadNotifier(activity) }
     @Volatile
     private var activeRequestId = 0
+
+    /** 下载进行中：把 Python 侧的整批总进度同步到系统通知栏（progress<0 表示不定进度） */
+    fun notifyDownloadProgress(text: String, progress: Double) {
+        notifier.progress(text, progress)
+    }
+
+    /** 下载结束（整批汇总）：通知栏展示全部完成 / 部分失败 / 全部失败的结果 */
+    fun notifyDownloadFinished(title: String, text: String) {
+        notifier.finished(title, text)
+    }
 
     /** 打开登录 WebView，返回本次请求 id；结果由 [pollLoginResult] 轮询获取 */
     fun startLogin(url: String): String {

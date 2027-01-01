@@ -21,6 +21,7 @@ import { VideoPreview } from "@/components/VideoPreview"
 import { LoadingOverlay } from "@/components/LoadingOverlay"
 import { BackToTopButton } from "@/components/BackToTopButton"
 import { Toaster, toast } from "@/components/ui/toast"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { LoginModal } from "@/components/LoginModal"
 
 import { useTheme } from "@/hooks/useTheme"
@@ -292,6 +293,8 @@ export default function App() {
   const [tasks, setTasks] = useState<Record<string, Task>>({})
   const [downloadPanelOpen, setDownloadPanelOpen] = useState(false)
   const statusTimer = useRef<number | null>(null)
+  // 当前正在轮询的任务 ID 集合（重试失败任务时会把新任务追加进来）
+  const pollIdsRef = useRef<Set<string>>(new Set())
   const taskVideoRef = useRef<Record<string, Video>>({})
   const [downloadedMap, setDownloadedMap] = useState<Record<string, string>>({})
 
@@ -331,6 +334,18 @@ export default function App() {
     }
     return () => {
       delete window.__handleAndroidBack
+    }
+  }, [])
+
+  // Android 最外层按返回键：原生层不再用系统弹窗，改为通知 H5 弹出退出确认框
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false)
+  useEffect(() => {
+    window.__requestExitConfirm = () => {
+      setExitConfirmOpen(true)
+      return true
+    }
+    return () => {
+      delete window.__requestExitConfirm
     }
   }, [])
 
@@ -922,7 +937,9 @@ export default function App() {
   }
 
   // ===== 下载 =====
-  async function startDownloads(list: Video[]): Promise<boolean> {
+  // openPanel=false：仅后台创建任务并轮询进度，不弹出下载进度面板（用于播放弹窗内下载，避免遮挡播放）
+  async function startDownloads(list: Video[], options: { openPanel?: boolean } = {}): Promise<boolean> {
+    const { openPanel = true } = options
     if (!loggedIn) {
       showToast("请先登录", "error")
       setLoginOpen(true)
@@ -950,14 +967,70 @@ export default function App() {
         })
         taskVideoRef.current = videoByTask
         setTasks(newTasks)
-        setDownloadPanelOpen(true)
-        pollDownloadStatus(data.tasks.map((t) => t.task_id))
+        if (openPanel) setDownloadPanelOpen(true)
+        pollDownloadStatus(data.tasks.map((t) => t.task_id), true)
         return true
       }
       showToast(data.message || "下载失败", "error")
       return false
     } catch {
       showToast("下载请求失败", "error")
+      return false
+    }
+  }
+
+  // 重新下载失败的抖音任务：保留已完成的任务，仅替换失败的任务记录
+  async function retryDownloads(taskIds: string[]): Promise<boolean> {
+    const failed = taskIds
+      .map((id) => tasks[id])
+      .filter((task): task is Task => Boolean(task) && task.status === "error")
+    if (failed.length === 0) {
+      showToast("没有需要重试的失败任务", "error")
+      return false
+    }
+    if (!loggedIn) {
+      showToast("请先登录", "error")
+      setLoginOpen(true)
+      return false
+    }
+    try {
+      const data = await api.download(failed.map((task) => task.video))
+      if (!data.success) {
+        showToast(data.message || "重试失败", "error")
+        return false
+      }
+      const newTasks: Record<string, Task> = {}
+      const newVideos: Record<string, Video> = {}
+      const replacedOldIds = new Set<string>()
+      data.tasks.forEach((t) => {
+        const source = failed.find((task) => task.video.id === t.video_id)
+        if (source) {
+          newTasks[t.task_id] = {
+            task_id: t.task_id,
+            video: source.video,
+            status: "pending",
+            progress: 0,
+            message: "准备中...",
+          }
+          newVideos[t.task_id] = source.video
+          replacedOldIds.add(source.task_id)
+        }
+      })
+      if (Object.keys(newTasks).length === 0) {
+        showToast("重试失败", "error")
+        return false
+      }
+      taskVideoRef.current = { ...taskVideoRef.current, ...newVideos }
+      setTasks((prev) => {
+        const next = { ...prev }
+        replacedOldIds.forEach((id) => delete next[id])
+        return { ...next, ...newTasks }
+      })
+      showToast(`已重新开始下载 ${Object.keys(newTasks).length} 个失败视频`, "success")
+      pollDownloadStatus(Object.keys(newTasks))
+      return true
+    } catch {
+      showToast("重试请求失败", "error")
       return false
     }
   }
@@ -972,10 +1045,9 @@ export default function App() {
   }
 
   // 预览弹窗里的单个视频下载：与批量下载走同一接口，目录按 @用户名_#抖音号_#UID 复用/创建
+  // 下载在后台进行：播放弹窗保持打开、视频继续播放，不弹出下载进度面板遮挡画面
   async function downloadSingle(video: Video): Promise<boolean> {
-    const ok = await startDownloads([video])
-    if (ok) setPreviewVideo(null)
-    return ok
+    return startDownloads([video], { openPanel: false })
   }
 
   async function syncDownloadStatus(taskIds: string[]): Promise<boolean> {
@@ -1014,12 +1086,24 @@ export default function App() {
     }
   }
 
-  function pollDownloadStatus(taskIds: string[]) {
-    if (statusTimer.current) clearInterval(statusTimer.current)
+  function pollDownloadStatus(taskIds: string[], reset = false) {
+    if (reset) {
+      pollIdsRef.current = new Set(taskIds)
+    } else {
+      taskIds.forEach((id) => pollIdsRef.current.add(id))
+    }
+    // 已在轮询中：下一个 tick 会自动带上新增的任务 ID
+    if (statusTimer.current) return
     statusTimer.current = window.setInterval(async () => {
-      const allDone = await syncDownloadStatus(taskIds)
+      const ids = Array.from(pollIdsRef.current)
+      if (ids.length === 0) return
+      const allDone = await syncDownloadStatus(ids)
       if (allDone) {
-        if (statusTimer.current) clearInterval(statusTimer.current)
+        if (statusTimer.current) {
+          clearInterval(statusTimer.current)
+          statusTimer.current = null
+        }
+        pollIdsRef.current.clear()
         setSelectedIds(new Set())
       }
     }, 1000)
@@ -1273,11 +1357,14 @@ export default function App() {
                   },
                   {
                     key: "downloads",
+                    scrollClassName: "mobile-page-scroll-full",
                     content: (
                       <DownloadsPage
                         active={activeMenu === "downloads"}
                         tasks={tasks}
                         onOpenLocation={openFileLocation}
+                        onRetryTasks={retryDownloads}
+                        onPreview={setPreviewVideo}
                       />
                     ),
                   },
@@ -1313,6 +1400,8 @@ export default function App() {
                   active={activeMenu === "downloads"}
                   tasks={tasks}
                   onOpenLocation={openFileLocation}
+                  onRetryTasks={retryDownloads}
+                  onPreview={setPreviewVideo}
                 />
               </div>
             )}
@@ -1367,10 +1456,22 @@ export default function App() {
           }}
         />
 
-      <BackToTopButton />
+      {/* 移动端仅在下载页显示回到顶部按钮，切换到其他页面隐藏；桌面端保持原有行为 */}
+      <BackToTopButton
+        active={!isMobile || activeMenu === "downloads"}
+        pageKey={isMobile ? "downloads" : undefined}
+      />
 
       <VideoPreview
         video={previewVideo}
+        downloaded={Boolean(
+          previewVideo &&
+            (previewVideo.downloaded ||
+              downloadedMap[previewVideo.id] ||
+              Object.values(tasks).some(
+                (task) => task.video.id === previewVideo.id && task.status === "completed"
+              ))
+        )}
         onClose={() => setPreviewVideo(null)}
         onDownload={downloadSingle}
       />
@@ -1392,6 +1493,19 @@ export default function App() {
         onDismiss={handleDismissLogin}
         onImportCookie={handleImportCookies}
         onReadClipboard={isAndroid ? handleReadClipboard : undefined}
+      />
+
+      {/* 退出应用确认框：Android 端最外层按返回键时由原生层触发，确认后走桥接退出 */}
+      <ConfirmDialog
+        open={exitConfirmOpen}
+        onOpenChange={setExitConfirmOpen}
+        title="退出应用"
+        description="确定要退出抖音下载器吗？"
+        confirmText="确认"
+        onConfirm={() => {
+          setExitConfirmOpen(false)
+          window.AndroidBridge?.confirmExit?.()
+        }}
       />
 
       <Toaster timeout={3000} />

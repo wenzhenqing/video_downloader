@@ -383,7 +383,12 @@ export function VideoFeed({
       ) : filteredVideos.length === 0 ? (
         <SearchEmpty keyword={keyword} label="作品" />
       ) : (
-        <div className="list-bottom-safe grid grid-cols-2 gap-1.5 px-3 pt-3 sm:grid-cols-3 sm:px-5 md:grid-cols-4 lg:grid-cols-5">
+        <div
+          className={
+            "list-bottom-safe grid grid-cols-2 gap-1.5 px-3 pt-3 sm:grid-cols-3 sm:px-5 md:grid-cols-4 lg:grid-cols-5" +
+            (selectedIds.size > 0 ? " has-floating-action" : "")
+          }
+        >
           {filteredVideos.map((raw) => {
             const video =
               !raw.downloaded && downloadedMap[raw.id]

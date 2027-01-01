@@ -39,6 +39,9 @@ android/build/
 android/app/build/
 android/local.properties
 android/.idea/
+# Android release 签名密钥与密码（请自行备份，不入库）
+android/key.properties
+android/*.jks
 # 预编译 ffmpeg 原生库体积大（约 85MB），不入库
 android/app/src/main/jniLibs/
 

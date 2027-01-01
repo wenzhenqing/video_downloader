@@ -6,6 +6,13 @@ export function getPageScrollEl(key: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-page-scroll="${key}"]`)
 }
 
+/** 取指定页面真正的滚动容器（优先页面内部滚动层）；不存在时返回 null */
+export function getPageContentScrollEl(key: string): HTMLElement | null {
+  const outer = getPageScrollEl(key)
+  if (!outer) return null
+  return outer.querySelector<HTMLElement>("[data-page-scroll-inner]") ?? outer
+}
+
 /** 当前可见的播放页滚动容器（移动端轮播内的当前页）；不在轮播页时返回 null，表示使用 window 滚动 */
 export function getActivePageScrollEl(): HTMLElement | null {
   if (typeof document === "undefined") return null
@@ -14,8 +21,7 @@ export function getActivePageScrollEl(): HTMLElement | null {
     return null
   }
   const outer = carousel.querySelector<HTMLElement>(".swiper-slide-active [data-page-scroll]")
-  const inner = outer?.querySelector<HTMLElement>("[data-page-scroll-inner]")
-  return inner ?? outer
+  return (outer && outer.querySelector<HTMLElement>("[data-page-scroll-inner]")) ?? outer
 }
 
 /** 把当前页面滚动回顶部（自动适配轮播内滚动容器与普通窗口滚动） */
