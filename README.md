@@ -3,8 +3,8 @@
 一个抖音视频无水印、高清晰度下载工具，支持 Windows 桌面端、浏览器模式与 Android 端。前端基于 React + Vite + Tailwind CSS，后端基于 FastAPI，桌面端基于 Electron（Nuitka 编译后端），Android 端基于 Chaquopy（APK 内嵌 Python 后端 + 原生 WebView），支持扫码登录 / Cookie 导入、批量获取博主的作品（视频与图文/图集/实况动图）、喜欢、关注、收藏列表浏览、M3U8 链接下载与下载历史管理。
 
 windows桌面端（[下载](./files/demo.pdf)）
-![windows](/static/home_light.png)
 ![windows](/static/home_dark.png)
+
 Andorid端（[下载](https://github.com/wenzhenqing/video_downloader/releases/download/release/DouyinDownloader-Android-release.apk)）
 ![Andorid端](/static/andorid_dark.png)
 
