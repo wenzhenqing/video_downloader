@@ -142,7 +142,7 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
           >
             <div
               ref={titleRef}
-              className="line-clamp-2 h-8 text-[11px] leading-4 text-foreground"
+              className="line-clamp-2 h-8 text-xs leading-4 text-foreground"
             >
               {video.title}
             </div>
@@ -162,9 +162,19 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
                 onAuthorClick()
               }}
               title={`获取 ${video.author_nickname} 的作品`}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:text-primary"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-primary"
             >
-              <UserRound className="size-4 shrink-0" />
+              {video.author_avatar ? (
+                <img
+                  src={video.author_avatar}
+                  alt=""
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  className="size-5 shrink-0 rounded-full object-cover"
+                />
+              ) : (
+                <UserRound className="size-5 shrink-0" />
+              )}
               <span className="truncate">{video.author_nickname}</span>
             </button>
             {video.author_homepage && (
@@ -175,9 +185,9 @@ export function VideoCard({ video, selected, onToggle, onPreview, onDownload, on
                 onClick={(e) => e.stopPropagation()}
                 title="跳转用户主页"
                 aria-label="跳转用户主页"
-                className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/70 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/70 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
               >
-                <ExternalLink className="size-4" />
+                <ExternalLink className="size-[18px]" />
               </a>
             )}
           </div>
