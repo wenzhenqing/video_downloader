@@ -419,6 +419,10 @@ class MainActivity : Activity() {
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        // 禁用 WebView 的缩放（双击 / 捏合 / 缩放按钮），移动端布局由页面自身控制
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
 
         web.webChromeClient = object : WebChromeClient() {
             // 支持页面里的 <input type="file">（登录页「导入 JSON」选择 cookies.json）

@@ -6,7 +6,7 @@
     <!-- 不支持 SVG favicon 的环境（iOS 添加到主屏、部分浏览器书签）回退 512px 高清 PNG -->
     <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png" />
     <link rel="apple-touch-icon" href="/favicon-512.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>抖音视频下载器</title>
     <script>
       // 首帧渲染前同步应用主题，避免深色模式启动时先闪出浅色背景再切换到深色。
@@ -50,11 +50,26 @@
       /* 样式表加载前的兜底背景色，与原生启动页 / 主题保持一致 */
       html {
         background-color: #0a0a0a;
+        /* 移动端禁用双击缩放与捏合缩放（iOS Safari 会忽略 viewport 的 user-scalable=no） */
+        touch-action: pan-x pan-y;
       }
       html:not(.dark) {
         background-color: #fafafa;
       }
     </style>
+    <script>
+      // iOS Safari 从 iOS 10 起忽略 viewport 的 user-scalable=no，
+      // 这里再拦截捏合缩放手势（gesturestart），彻底禁用网页放大
+      (function () {
+        try {
+          document.addEventListener(
+            "gesturestart",
+            function (e) { e.preventDefault(); },
+            { passive: false }
+          );
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root">
